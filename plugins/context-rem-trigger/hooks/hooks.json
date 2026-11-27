@@ -1,0 +1,17 @@
+{
+  "description": "context-rem-trigger: a hidden command that starts context-rem's compactions, and a PreCompact guard that blocks its probe whenever Claude Code's own compaction would answer instead",
+  "modules": ["./register.ts"],
+  "hooks": {
+    "PreCompact": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "if grep -q 'context-rem:probe'; then echo 'context-rem probe, not a real compaction' >&2; exit 2; fi; exit 0",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

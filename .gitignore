@@ -1,0 +1,7 @@
+# Written by Claude Code when a plugin is loaded with --plugin-dir
+.claude-plugin/types/
+**/.claude-plugin/types/
+**/tsconfig.json
+!/tsconfig.json
+node_modules/
+.DS_Store
