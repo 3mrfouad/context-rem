@@ -100,7 +100,7 @@ context-rem is a Claude Code [mod](https://code.claude.com/docs/en/plugins/mods/
 - **When the cheap model fails:** `/compact` and automatic compaction fall back to Claude Code's own. Idle compaction and `/ctx-rem now` just skip, so they can never cost a main-model compaction.
 - **Idle:** after each turn it sets a timer for 15 seconds after the prompt cache expires: 5 minutes with an API key, 1 hour on a subscription. When it fires, if the session is idle, nothing has compacted it since the last turn, and the context is at least `min` tokens, it compacts.
 - **Resume:** resuming a session whose cache has expired (at least `min` tokens) compacts it before your first message re-caches all of it.
-- **Precomputed summaries:** Claude Code prepares a summary ahead of its automatic compaction. context-rem declines that step, so nothing is summarized twice; it summarizes when the compaction actually runs.
+- **Prepared ahead:** Claude Code starts preparing a summary before its automatic compaction is due. context-rem writes its own at that point, and when the compaction runs it only summarizes what came after and merges the two, so a very large session doesn't wait on the whole history. If the older part changed in between, it starts over.
 - **Why two plugins:** Claude Code never lets a mod answer a compaction that the same mod started. So `/ctx-rem now` and idle compaction are started by `context-rem-trigger`, and `context-rem` answers them. Before its first compaction, the trigger sends a probe that context-rem declines. If Claude Code's own compaction would answer instead, a PreCompact hook blocks the probe and the trigger starts nothing, rather than risk a main-model compaction.
 
 ### What /ctx-rem report measures

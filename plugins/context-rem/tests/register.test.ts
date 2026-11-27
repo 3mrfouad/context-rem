@@ -152,14 +152,45 @@ describe('compaction', () => {
     expect(w.prompts).toEqual([])
   })
 
-  test('automatic compaction uses the cheap model; the precomputed one is declined', async ($, on) => {
+  test('automatic compaction uses the cheap model', async ($, on) => {
     const w = world(on)
     await $.session.start(SESSION)
     const auto = await compact($, 'auto', conversation(8))
     expect(auto.messages?.[0]?.text).toContain('context-rem plugin')
-    const pre = await compact($, 'precompute', conversation(8))
-    expect(pre.skip).toBe('context-rem: summarizes when the compaction runs')
     expect(w.prompts.length).toBe(1)
+  })
+
+  test('a summary prepared ahead is extended when the compaction runs, not redone', async ($, on) => {
+    const w = world(on)
+    await $.session.start(SESSION)
+    const pre = await compact($, 'precompute', conversation(6))
+    expect(pre.messages?.[0]?.text).toContain('context-rem plugin')
+    expect(w.logs.some(l => l.startsWith('summary prepared ahead of the coming compaction'))).toBe(true)
+    // Two more turns arrive before the compaction itself.
+    const later = await compact($, 'auto', conversation(8))
+    expect(later.messages?.[0]?.text).toContain('context-rem plugin')
+    expect(w.prompts.length).toBe(3)
+    expect(w.prompts[1]).not.toContain('turn 0: please fix failing test number 0')
+    expect(w.prompts[2]).toContain('<partial-summaries>')
+    expect(w.logs.some(l => l.startsWith('compacted (summary prepared ahead):'))).toBe(true)
+  })
+
+  test('a summary prepared ahead is reused as it is when nothing older changed', async ($, on) => {
+    const w = world(on)
+    await $.session.start(SESSION)
+    await compact($, 'precompute', conversation(6))
+    await compact($, 'auto', conversation(6))
+    expect(w.prompts.length).toBe(1)
+  })
+
+  test('a summary prepared ahead is dropped when the conversation changed under it', async ($, on) => {
+    const w = world(on)
+    await $.session.start(SESSION)
+    await compact($, 'precompute', conversation(6))
+    const changed = conversation(6).map((r, i) => (i === 0 ? { ...r, text: 'a different first request' } : r))
+    await compact($, 'auto', changed)
+    expect(w.prompts.length).toBe(2)
+    expect(w.prompts[1]).toContain('a different first request')
   })
 
   test('a subagent\u2019s compaction is summarized too, with its task kept', async ($, on) => {

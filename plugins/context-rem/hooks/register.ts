@@ -37,10 +37,12 @@ import {
   TRIGGER_COMMAND,
   type Trigger,
   addSpend,
+  plusSpend,
   chunkEntries,
   chunkPrompt,
   earlierUserMessages,
   estimateTokens,
+  extendPrompt,
   extractSummary,
   formatDuration,
   formatTokens,
@@ -54,6 +56,7 @@ import {
   renderTranscript,
   reportJson,
   reportText,
+  rowsKey,
   startFailureText,
   statePackOf,
   summaryRowText,
@@ -82,6 +85,13 @@ let resumeTokens: number | undefined
 let records: CompactionRecord[] = []
 let spend: Spend = NO_SPEND
 let sessionId: string | undefined
+/**
+ * A summary made while Claude Code prepared ahead of a compaction, per loop
+ * ('main' or a subagent's id): reused when the compaction runs, if the
+ * conversation still starts with the rows it covered.
+ */
+type Prepared = { key: string; length: number; summary: string; model: string; spend: Spend }
+const prepared = new Map<string, Prepared>()
 /** Each subagent's model and context size, from its latest request. */
 const agentModels = new Map<string, string>()
 const agentSizes = new Map<string, number>()
@@ -97,6 +107,7 @@ export function register(on: On): void {
     sessionId = undefined
     agentModels.clear()
     agentSizes.clear()
+    prepared.clear()
     canStart = e.isInteractive && e.surface === 'terminal'
     try {
       settings = normalizeSettings(await $.store.get(SETTINGS_KEY))
@@ -127,9 +138,6 @@ export function register(on: On): void {
     const ours = agentId === undefined ? reasonOf(e.instructions) : undefined
     if (ours === 'probe') return { skip: PROBE_OK }
     if (agentId === undefined && ours === undefined && !settings.replace) return viaCore($, e, next)
-    // Claude Code precomputes a summary ahead of auto-compaction; that
-    // compaction comes here anyway, so summarize once, then.
-    if (e.trigger === 'precompute') return { skip: 'context-rem: summarizes when the compaction runs' }
 
     // Ours must never fall back to Claude Code's own (main-model) compaction.
     const mayFallBack = ours === undefined
@@ -143,7 +151,13 @@ export function register(on: On): void {
     }
 
     const [usage, model] = await Promise.all([$.session.usage(), $.session.model()])
-    const made = await summarize($, plan.head, focus, next.signal, agentId !== undefined)
+    const loop = agentId ?? 'main'
+    const ready = prepared.get(loop)
+    const reuse =
+      ready !== undefined && focus === undefined && ready.length <= plan.head.length && rowsKey(e.messages.slice(0, ready.length)) === ready.key
+    const made = reuse
+      ? await extend($, ready, plan.head.slice(ready.length), next.signal, agentId !== undefined)
+      : await summarize($, plan.head, focus, next.signal, agentId !== undefined)
     if (!made.ok) {
       if (mayFallBack) {
         $.ui.log(`${made.reason}; Claude Code compacts with its own model instead`)
@@ -151,6 +165,17 @@ export function register(on: On): void {
       }
       if (ours === 'now') $.ui.log(`not compacted · ${made.reason}`)
       return { skip: `context-rem: ${made.reason}` }
+    }
+
+    if (e.trigger === 'precompute') {
+      // Claude Code is preparing ahead of a compaction: keep this summary so
+      // the compaction itself only has to summarize what comes after it.
+      prepared.set(loop, { key: rowsKey(plan.head), length: plan.head.length, summary: made.summary, model: made.model, spend: made.spend })
+      $.ui.log(
+        `summary prepared ahead of the coming compaction: ${plan.head.length} older messages (~${formatTokens(plan.headTokens)} tokens), by ${made.model}`,
+      )
+    } else {
+      prepared.delete(loop)
     }
 
     const earlier = earlierUserMessages(plan.head)
@@ -169,6 +194,7 @@ export function register(on: On): void {
       requestsSince: 0,
       ...(agentId !== undefined && { agentId, agentLabel: await agentLabelOf($, agentId) }),
     }
+    if (e.trigger === 'precompute') return { messages: [summaryRow, ...plan.tail] }
     records.push(record)
     if (agentId === undefined) noteCompacted()
     const what =
@@ -178,7 +204,7 @@ export function register(on: On): void {
           ? 'compacted while idle'
           : 'compacted'
     $.ui.log(
-      `${what}: ${plan.head.length} older messages ` +
+      `${what}${reuse ? ' (summary prepared ahead)' : ''}: ${plan.head.length} older messages ` +
         `(~${formatTokens(plan.headTokens)} tokens) → ~${formatTokens(tokensOfChars(text.length))}-token summary by ${made.model}; ` +
         `kept the last ${plan.tail.length} (~${formatTokens(plan.tailTokens)}) word for word · ` +
         `summarizer ${formatTokens(made.spend.input)} in, ${formatTokens(made.spend.output)} out`,
@@ -256,6 +282,7 @@ export function register(on: On): void {
     sessionId = undefined
     agentModels.clear()
     agentSizes.clear()
+    prepared.clear()
     await saving
     return next(e)
   })
@@ -467,6 +494,26 @@ async function summarize(
   return summary === undefined
     ? { ok: false, reason: `${settings.model} returned no usable merged summary` }
     : { ok: true, summary, model: shortModel(model), spend: mine }
+}
+
+/** Summarizes the rows after a prepared summary and merges the two: far fewer tokens than starting over. */
+async function extend(
+  $: EngineInterface,
+  ready: Prepared,
+  rest: readonly SessionMessage[],
+  signal: AbortSignal,
+  subagent: boolean,
+): Promise<Made> {
+  if (rest.length === 0) return { ok: true, summary: ready.summary, model: ready.model, spend: ready.spend }
+  const later = await summarize($, rest, undefined, signal, subagent)
+  if (!later.ok) return later
+  const merged = await complete($, extendPrompt(ready.summary, later.summary), FINAL_MAX_TOKENS, signal)
+  if (!merged.ok) return merged
+  spend = addSpend(spend, merged.model ?? settings.model, merged.usage)
+  const summary = extractSummary(merged.text)
+  if (summary === undefined) return { ok: false, reason: `${settings.model} returned no usable merged summary` }
+  const mergeSpend = addSpend(later.spend, merged.model ?? settings.model, merged.usage)
+  return { ok: true, summary, model: later.model, spend: plusSpend(ready.spend, mergeSpend) }
 }
 
 type Completion =

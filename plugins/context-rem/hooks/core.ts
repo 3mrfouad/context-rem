@@ -368,6 +368,32 @@ export function chunkEntries(entries: readonly string[], maxChars: number = CHUN
   return chunks
 }
 
+// ------------------------------------------------------------- prepared ahead
+
+/**
+ * Identifies a run of rows, so a summary prepared ahead of a compaction can
+ * be reused if the conversation still starts with exactly those rows.
+ */
+export function rowsKey(rows: readonly SessionMessage[]): string {
+  let h = 0x811c9dc5
+  const feed = (s: string) => {
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i)
+      h = Math.imul(h, 0x01000193) >>> 0
+    }
+    h ^= 0xff
+    h = Math.imul(h, 0x01000193) >>> 0
+  }
+  for (const r of rows) {
+    feed(r.handle ?? r.uuid ?? '')
+    feed(r.role)
+    feed(r.text)
+    for (const u of r.toolUses) feed(u.tool_use_id)
+    for (const t of r.toolResults ?? []) feed(t.tool_use_id)
+  }
+  return `${rows.length}:${h.toString(16)}`
+}
+
 // ------------------------------------------------------------- state pack
 
 /** Tools that change a file, and the input field that names it. */
@@ -481,6 +507,15 @@ export function chunkPrompt(chunk: string, part: number, parts: number, focus?: 
 }
 
 export function mergePrompt(partials: readonly string[], focus?: string): string {
+  return mergePromptOf(partials, focus)
+}
+
+/** Merges a summary prepared earlier with a summary of what came after it. */
+export function extendPrompt(earlier: string, later: string, focus?: string): string {
+  return mergePromptOf([earlier, later], focus)
+}
+
+function mergePromptOf(partials: readonly string[], focus?: string): string {
   const parts = partials.map((p, i) => `<part n="${i + 1}">\n${p}\n</part>`).join('\n')
   return `Below are ${partials.length} summaries of consecutive parts of one session, oldest first. Merge them into one summary under the same headings. Where they disagree, the later part wins; drop repeats; keep every instruction and constraint from the user.\n${focusLine(focus)}\n<partial-summaries>\n${parts}\n</partial-summaries>`
 }
@@ -634,6 +669,14 @@ export const addSpend = (s: Spend, model: string | undefined, u: Usage): Spend =
   input: s.input + inputOf(u),
   output: s.output + u.output_tokens,
   model: model ?? s.model,
+})
+
+/** Two spends added up, e.g. a prepared summary's and the one that extended it. */
+export const plusSpend = (a: Spend, b: Spend): Spend => ({
+  calls: a.calls + b.calls,
+  input: a.input + b.input,
+  output: a.output + b.output,
+  model: b.model ?? a.model,
 })
 
 export type CompactionRecord = {
