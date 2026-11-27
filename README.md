@@ -13,6 +13,17 @@ A long session costs in two ways: every request re-reads the whole context, and 
 
 Because the summary is cheap, the right time to compact an idle session is just after the cache has expired: nothing cached is lost, and your next message re-caches a small context instead of the whole session.
 
+## Early results
+
+In early runs on sessions of 500K to 800K tokens, `/compact` through context-rem cost over 90% less than Claude Code's own compaction on Opus 5.5, at API list prices: about $0.03 against about $2.50 for a 500K-token session. Haiku read a pruned transcript, about half the session, in calls under 100K tokens each, and wrote the summary; Opus would have read the whole session at the cache-write price ($5 per million tokens) once its cache had expired, then written its own summary at $20 per million output tokens. With a warm cache Opus reads its context at $0.20 per million, so that gap narrows, but the summary itself still costs $0.50 per million output tokens on Haiku against $20 on Opus.
+
+These are a handful of sessions, not a benchmark. To measure it on your own work:
+
+1. Take a long session, at least a few hundred thousand tokens, and fork it so both compactions start from the same context: `claude --resume <session-id> --fork-session`.
+2. In one copy, run `/compact`; context-rem writes the summary. In the other, run `/ctx-rem replace off`, then `/compact`, then `/ctx-rem replace on`; Claude Code writes it with your session's model.
+3. Compare cost in your API usage or gateway logs: one call or a few to Haiku against one request to your main model reading the whole session. `/ctx-rem report` shows the Haiku side in tokens.
+4. Compare quality: open each summary with `ctrl+o`, then give both copies the same next task and see whether either has lost something it needs.
+
 ## Install
 
 From the GitHub marketplace:
@@ -29,6 +40,35 @@ claude plugin install context-rem --marketplace 3mrfouad/context-rem
 ```
 
 This installs `context-rem` and its companion `context-rem-trigger`. Start a new session, or run `/reload-plugins`. Requires Claude Code 2.1.287 or later; tested on 2.1.332. Works with a Claude subscription or an API key, and needs no extra key: summaries are written with your session's own login.
+
+## Install with managed settings
+
+On a machine with managed settings (any file under `managed-settings.d`) or a Team or Enterprise sign-in, Claude Code seats its guard, `cc-plugin-sec-default`, ahead of every plugin, and the guard passes compactions only to the organization's plugins. Managed settings can make context-rem one of them. Add a drop-in, for example `20-context-rem.json`, to the managed settings folder: `/etc/claude-code/managed-settings.d/` on Linux, `/Library/Application Support/ClaudeCode/managed-settings.d/` on macOS, `C:\Program Files\ClaudeCode\managed-settings.d\` on Windows.
+
+```json
+{
+  "extraKnownMarketplaces": {
+    "context-rem": { "source": { "source": "github", "repo": "3mrfouad/context-rem" } }
+  },
+  "enabledPlugins": {
+    "context-rem@context-rem": true,
+    "context-rem-trigger@context-rem": true
+  },
+  "appendPlugins": ["context-rem@context-rem", "context-rem-trigger@context-rem"]
+}
+```
+
+- `extraKnownMarketplaces` and `enabledPlugins` together make the plugins the organization's. The marketplace must be declared with the same source it is installed from.
+- `appendPlugins` seats them in the organization's append tier, which is where the guard hands compactions. Without it they run as a person's plugins and are skipped.
+- Both plugins must be listed: an organization's plugin can't run a command a person's plugin registered, so with only context-rem listed, `/ctx-rem now` and idle compaction fail with that error.
+
+Then, as each person on the machine:
+
+1. Install it once: `claude plugin install context-rem --marketplace 3mrfouad/context-rem`.
+2. Start Claude Code twice. Claude Code checks a plugin it treats as the organization's against a hash of its copy; the first start records the hash ("its install record holds no hash" in the debug log), and the plugins load from the next start. The same happens after each update.
+3. Check: run `claude -p hi --debug-file /tmp/cc.log`, then `grep "@context-rem loaded" /tmp/cc.log`. Both plugins should show `tier append`. Then `/compact` in a long session should log "compacted: … summary by haiku".
+
+Installing clones the repository from GitHub, so the machine needs to reach github.com. With `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` the install and the hash check still work, but plugin auto-update is off: update with `claude plugin marketplace update context-rem` and `claude plugin update context-rem@context-rem`, then start Claude Code twice again. To try a local checkout instead of GitHub, declare the marketplace as `{ "source": "directory", "path": "/full/path/to/context-rem" }` and add it with `claude plugin marketplace add /full/path/to/context-rem`.
 
 ## Use
 
@@ -94,7 +134,7 @@ What's different here: one hook replaces Claude Code's summarizer for every comp
 
 - A Haiku summary is less nuanced than your main model's. Keeping recent turns and your own messages word for word covers most of what matters; `/ctx-rem model sonnet` trades some savings for a better summary, and `/ctx-rem replace off` leaves `/compact` to Claude Code.
 - Claude Code's own compaction also re-reads up to five recently edited files afterwards; context-rem keeps the recent turns instead, and Claude reads files again as needed.
-- On a machine with managed settings, or signed in with a Team or Enterprise plan, Claude Code keeps installed mods from answering compactions. There the trigger detects it, stays off, and `/compact` behaves as usual.
+- On a machine with managed settings, or signed in with a Team or Enterprise plan, Claude Code's guard (`cc-plugin-sec-default`) lets only the organization's plugins answer compactions. Installed the usual way, context-rem is skipped there: `/compact` shows "its session.compact hook was skipped" and runs Claude Code's own compaction, and the trigger stays off rather than fall back to your main model. Managed settings can make both plugins the organization's: see [Install with managed settings](#install-with-managed-settings).
 - Subagents' compactions are left to Claude Code.
 - `/ctx-rem now`, idle compaction and cold-resume compaction need an interactive terminal session: Desktop's Code tab, SDK and headless sessions refuse a plugin's compaction call. `/compact` and automatic compaction use the cheap model everywhere.
 - On Windows without Git Bash the probe's PreCompact guard can't run.

@@ -53,6 +53,7 @@ import {
   reasonOf,
   renderTranscript,
   reportText,
+  startFailureText,
   summaryRowText,
   tokensOfChars,
   totalsOf,
@@ -444,9 +445,7 @@ async function requestCompaction($: EngineInterface, reason: Reason): Promise<vo
   try {
     await $.command.run({ command: TRIGGER_COMMAND, args: `${MARKER}${reason}` })
   } catch (err) {
-    $.ui.log(
-      `can't start a compaction (${errorText(err)}). Is the context-rem-trigger plugin enabled? /compact still uses ${settings.model}.`,
-    )
+    $.ui.log(startFailureText(errorText(err), settings.model))
   }
 }
 

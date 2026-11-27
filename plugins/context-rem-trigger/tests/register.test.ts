@@ -54,6 +54,8 @@ describe('context-rem-trigger', () => {
     expect(w.asked).toEqual([PROBE])
     expect(w.logs.length).toBe(1)
     expect(w.logs[0]).toContain("Claude Code's own compaction would answer here")
+    expect(w.logs[0]).toContain('extraKnownMarketplaces')
+    expect(w.logs[0]).toContain('appendPlugins')
   })
 
   test('a busy session leaves the verdict open and tries again next time', async ($, on) => {

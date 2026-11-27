@@ -11,9 +11,10 @@
 //
 // Before its first compaction it sends a probe, which context-rem answers
 // by declining. If Claude Code's own compaction would run instead
-// (context-rem missing or disabled, or an organization's built-in guard in
-// the way), the PreCompact hook in hooks.json blocks the probe and this plugin
-// starts nothing more, so no request can fall back to a main-model compaction.
+// (context-rem missing or disabled, or Claude Code's guard passing compactions
+// past it because managed settings don't make it the organization's plugin),
+// the PreCompact hook in hooks.json blocks the probe and this plugin starts
+// nothing more, so no request can fall back to a main-model compaction.
 
 import type { EngineInterface, On } from 'claude-code'
 
@@ -71,7 +72,7 @@ async function compactFor($: EngineInterface, reason: 'idle' | 'now'): Promise<v
       if (!toldBypass) {
         toldBypass = true
         $.ui.log(
-          "Claude Code's own compaction would answer here, not context-rem's, so /ctx-rem now and idle compaction stay off for this session. Check that context-rem is enabled; on a machine with managed settings or a Team or Enterprise sign-in, Claude Code keeps installed mods from answering compactions.",
+          "Claude Code's own compaction would answer here, not context-rem's, so /ctx-rem now and idle compaction stay off for this session. Check that context-rem is enabled. On a machine with managed settings, or with a Team or Enterprise sign-in, Claude Code's guard (cc-plugin-sec-default) lets only the organization's plugins answer compactions: managed settings must declare the context-rem marketplace in extraKnownMarketplaces and list both plugins in enabledPlugins and appendPlugins (README: Install with managed settings).",
         )
       }
       return

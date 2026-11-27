@@ -1,7 +1,7 @@
 {
   "name": "context-rem-trigger",
   "displayName": "Context REM trigger",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Starts context-rem's compactions (/ctx-rem now and idle). Claude Code never lets a mod answer a compaction it started itself, so this small companion starts them. It probes first and never lets them fall back to your main model.",
   "author": { "name": "Amr Fouad", "url": "https://github.com/3mrfouad" },
   "license": "MIT",

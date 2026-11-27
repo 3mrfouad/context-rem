@@ -81,6 +81,18 @@ export function reasonOf(instructions: string | undefined): Reason | 'probe' | u
   return t === `${MARKER}idle` ? 'idle' : 'now'
 }
 
+/** What to say when context-rem can't run the trigger's command. */
+export function startFailureText(error: string, model: string): string {
+  if (/organization's mod can't call/.test(error)) {
+    return (
+      "can't start a compaction: context-rem is the organization's plugin here but context-rem-trigger isn't, " +
+      "and an organization's plugin can't run a command a person's plugin registered. List context-rem-trigger@context-rem " +
+      `in managed appendPlugins too (README: Install with managed settings). /compact still uses ${model}.`
+    )
+  }
+  return `can't start a compaction (${error}). Is the context-rem-trigger plugin enabled? /compact still uses ${model}.`
+}
+
 // ----------------------------------------------------------------- tokens
 
 /**

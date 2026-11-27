@@ -16,6 +16,7 @@ import {
   planCompaction,
   reasonOf,
   renderTranscript,
+  startFailureText,
   effectOf,
   summaryRowText,
   typedText,
@@ -159,6 +160,12 @@ describe('small parts', () => {
     expect(effectOf({ ...base, trigger: 'idle', after: 30_000 })).toEqual({ reduction: 120_000, fewerRead: 1_680_000, mainRead: 0 })
     expect(effectOf({ ...base, trigger: 'manual', after: 30_000 })).toEqual({ reduction: 120_000, fewerRead: 0, mainRead: 150_000 })
     expect(effectOf({ ...base, trigger: 'idle', after: 200_000 }).fewerRead).toBe(0)
+  })
+
+  test('a refused trigger command names the managed setting to add', () => {
+    const managed = startFailureText("context-rem: $.command.run: an organization's mod can't call a tool or command a person's mod registered", 'haiku')
+    expect(managed).toContain('List context-rem-trigger@context-rem in managed appendPlugins too')
+    expect(startFailureText('unknown command', 'haiku')).toContain('Is the context-rem-trigger plugin enabled?')
   })
 
   test('settings are filled and clamped', () => {
