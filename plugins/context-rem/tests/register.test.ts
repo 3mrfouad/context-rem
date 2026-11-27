@@ -29,6 +29,7 @@ function world(on: On): World {
   on('turn.complete', () => ({ text: '' }) as never)
   on('classic.SessionStart', () => ({}) as never)
   on('session.id', () => ({ value: 'session-1' }))
+  on('agent.list', () => ({ value: [{ id: 'a1', description: 'find the auth refresh', type: 'Explore', status: 'running' }] }) as never)
   on('turn.step', async function* (_$, e) {
     return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], usage: { ...zero, cache_read_input_tokens: stepTokens, model: 'claude-opus-5-5' } } as never
   })
@@ -81,9 +82,10 @@ const run = ($: Engine, args: string) =>
 const compact = ($: Engine, trigger: 'manual' | 'auto' | 'plugin' | 'precompute', messages: SessionMessage[], more: Record<string, unknown> = {}) =>
   $.session.compact({ trigger, messages, ...more } as never)
 
-/** One request of the main conversation, read to its end. */
-async function step($: Engine, index = 0) {
-  const stream = $.turn.step({ turnId: 't', index, model: 'claude-opus-5-5', messageCount: 10 } as never) as AsyncGenerator<unknown, unknown> & { result: Promise<unknown> }
+/** One request, read to its end: the main conversation's, or a subagent's with `agent`. */
+async function step($: Engine, index = 0, agent?: { id: string; model: string }) {
+  const input = { turnId: 't', index, model: agent?.model ?? 'claude-opus-5-5', messageCount: 10, ...(agent && { agentId: agent.id }) }
+  const stream = $.turn.step(input as never) as AsyncGenerator<unknown, unknown> & { result: Promise<unknown> }
   for await (const _ of stream) {
     // nothing to read: the beneath hook streams no chunks
   }
@@ -155,11 +157,27 @@ describe('compaction', () => {
     expect(w.prompts.length).toBe(1)
   })
 
-  test('subagents\u2019 compactions are left to Claude Code', async ($, on) => {
-    world(on)
+  test('a subagent\u2019s compaction is summarized too, with its task kept', async ($, on) => {
+    const w = world(on)
     await $.session.start(SESSION)
+    const rows: SessionMessage[] = [
+      { role: 'user', text: 'Find where the auth token is refreshed and report the file and line.', toolUses: [] },
+      ...conversation(8).slice(1),
+    ]
+    const result = await compact($, 'auto', rows, { agentId: 'a1' })
+    expect(result.messages?.[0]?.text).toContain('context-rem plugin')
+    expect(result.messages?.[0]?.text).toContain('<message>Find where the auth token is refreshed and report the file and line.</message>')
+    expect(w.prompts[0]).toContain("This is a subagent's transcript")
+    expect(w.logs.some(l => l.startsWith('compacted a subagent (Explore):'))).toBe(true)
+  })
+
+  test('/ctx-rem agents off leaves subagents\u2019 compactions to Claude Code', async ($, on) => {
+    const w = world(on)
+    await $.session.start(SESSION)
+    expect((await run($, 'agents off')).text).toContain("left to Claude Code")
     const result = await compact($, 'auto', conversation(8), { agentId: 'a1' })
     expect(result.messages?.[0]?.text).toBe('CORE')
+    expect(w.prompts).toEqual([])
   })
 
   test('/compact with a focus passes it to the summarizer', async ($, on) => {
@@ -241,6 +259,17 @@ describe('idle', () => {
     expect(w.triggers).toEqual([])
   })
 
+  test('a subagent\u2019s compaction does not stand the main conversation\u2019s idle timer down', async ($, on) => {
+    const w = world(on)
+    w.setUsage(usage({ tokens: 150_000, expiresAt: 300_000 }))
+    await $.session.start(SESSION)
+    await turnDone($)
+    await compact($, 'auto', conversation(8), { agentId: 'a1' })
+    w.setUsage(usage({ tokens: 150_000, expiresAt: 300_000, isWarm: false }))
+    await w.clock.advance(316_000)
+    expect(w.triggers).toEqual(['context-rem:idle'])
+  })
+
   test('a compaction since the last turn stands it down', async ($, on) => {
     const w = world(on)
     w.setUsage(usage({ tokens: 150_000, expiresAt: 300_000 }))
@@ -311,6 +340,29 @@ describe('report', () => {
       // drain
     }
     expect((await run($, 'report')).text).toContain('measured after your next message')
+  })
+
+  test('a subagent\u2019s compaction: its own model and sizes, measured from its requests', async ($, on) => {
+    const w = world(on)
+    await $.session.start(SESSION)
+    w.setStepTokens(180_000)
+    await step($, 0, { id: 'a1', model: 'claude-sonnet-5-5' })
+    await compact($, 'auto', conversation(8), { agentId: 'a1' })
+    w.setStepTokens(25_000)
+    await step($, 1, { id: 'a1', model: 'claude-sonnet-5-5' })
+    const text = (await run($, 'report')).text ?? ''
+    expect(text).toContain('subagent (Explore) · auto · ')
+    expect(text).toContain('context 180k → 25k tokens')
+    expect(text).toContain('summary by haiku-5-5 instead of sonnet-5-5, which would have read ~180k')
+  })
+
+  test('a gateway\u2019s provider prefix is left out of model names', async ($, on) => {
+    const w = world(on)
+    await $.session.start(SESSION)
+    w.setStepTokens(180_000)
+    await step($, 0, { id: 'a1', model: 'anthropic/claude-opus-5-5' })
+    await compact($, 'auto', conversation(8), { agentId: 'a1' })
+    expect((await run($, 'report')).text).toContain('instead of opus-5-5,')
   })
 
   test('with nothing compacted it says so', async ($, on) => {

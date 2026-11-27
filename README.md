@@ -84,6 +84,7 @@ Nothing to do: `/compact`, Claude Code's automatic compaction and idle sessions 
 | `/ctx-rem min 100k` | Smallest context idle compaction acts on (default 100k) |
 | `/ctx-rem model haiku` | Model that writes summaries (default `haiku`; `sonnet` for richer summaries) |
 | `/ctx-rem replace on` / `off` | Use the cheap model for `/compact` and automatic compaction too (default on) |
+| `/ctx-rem agents on` / `off` | Use it for subagents' compactions too (default on) |
 
 Settings are saved for all your sessions on this machine.
 
@@ -92,6 +93,7 @@ Settings are saved for all your sessions on this machine.
 context-rem is a Claude Code [mod](https://code.claude.com/docs/en/plugins/mods/overview): a plugin whose JavaScript hooks run inside Claude Code.
 
 - **It answers the compaction itself.** Its `session.compact` hook returns the new conversation, so Claude Code makes no main-model summary request at all. That covers `/compact`, the automatic compaction near the context limit, and Claude Code's own idle compaction.
+- **Subagents too:** when a subagent (or a fork) fills its context, Claude Code compacts that subagent's own transcript, and context-rem answers it the same way. The task its parent gave it is kept word for word, and the summarizer is told it is summarizing a subagent's work. Claude Code's own compaction stays the fallback, and `/ctx-rem agents off` leaves subagents to it.
 - **What it keeps:** the most recent turns (up to `keep` tokens) exactly as they were, cut at a user message so no tool call is separated from its result and no running call is dropped. Every message you typed in the summarized part is copied into the summary word for word, and carried forward through later compactions.
 - **What the summarizer sees:** the older turns with file contents dropped (files can be re-read), long tool output shortened and harness reminders removed. Anything over about 70k tokens is summarized in parts and merged, so each call stays in Haiku 5.5's cheaper price band.
 - **When the cheap model fails:** `/compact` and automatic compaction fall back to Claude Code's own. Idle compaction and `/ctx-rem now` just skip, so they can never cost a main-model compaction.
@@ -107,7 +109,7 @@ The report counts tokens; it doesn't price them, because prices change and a sub
 - **Context before and after** each compaction: before is Claude Code's count for the last request, after is the API's count for the first request that follows.
 - **Requests since**, counted one by one, for the main conversation only.
 - **Fewer tokens read** (idle compaction and cold resume only): the difference between before and after, times the requests since. Without that compaction nothing else would have shrunk the session, so each of those requests would have carried the difference. The first one writes the cache, the rest read it.
-- **Main-model summaries avoided** (`/compact`, `/ctx-rem now`, automatic compaction): Claude Code would have compacted anyway, with your session's model reading the whole context to write the summary. The report shows that context size and which model wrote the summary instead.
+- **Summaries your models didn't write** (`/compact`, `/ctx-rem now`, automatic compaction, subagents): Claude Code would have compacted anyway, with the model of that conversation (your session's, or the subagent's) reading the whole context to write the summary. The report shows that context size and which model wrote the summary instead. A subagent's sizes and model come from its own requests.
 - **Summarizer tokens**, in and out, exactly as the API reported them. They're shown apart from your main model's tokens, since a summarizer token costs much less.
 
 Totals for all sessions on this machine are kept in the plugin's own storage.
@@ -126,16 +128,15 @@ On a subscription, Claude Code itself compacts sessions of 200k tokens or more a
 | [claude-contextmanagement](https://github.com/joaovitor2763/claude-contextmanagement) | PreCompact hook runs `claude -p --model haiku` for a cumulative summary that hooks inject; the main model still writes a short one | both |
 | [claude-smart-compact](https://github.com/mdseyam-as/claude-smart-compact) | Haiku picks the moment and lists what must survive | your main model |
 | [morph-compact](https://github.com/morphllm/morph-claude-code-plugin) | injects Morph's summary through PreCompact and SessionStart hooks | Morph, with Claude Code's summarizer still running |
-| context-rem | answers every compaction, compacts after the cache expires and on a cold resume | a cheap model, in place of Claude Code's summarizer |
+| context-rem | answers every compaction, subagents' included, and compacts after the cache expires and on a cold resume | a cheap model, in place of Claude Code's summarizer |
 
-What's different here: one hook replaces Claude Code's summarizer for every compaction of the main conversation, including Claude Code's own idle compaction and the ones other plugins start, and idle compaction waits until the cache has expired, which only makes sense when the summary is cheap. There is also an open request for a native setting, [`compactModel`](https://github.com/anthropics/claude-code/issues/12660).
+What's different here: one hook replaces Claude Code's summarizer for every compaction, the main conversation's and its subagents', including Claude Code's own idle compaction and the ones other plugins start, and idle compaction waits until the cache has expired, which only makes sense when the summary is cheap. There is also an open request for a native setting, [`compactModel` / `CLAUDE_CODE_COMPACT_MODEL`](https://github.com/anthropics/claude-code/issues/96316); earlier requests (#12660, #49816) were closed without it.
 
 ## Limits
 
 - A Haiku summary is less nuanced than your main model's. Keeping recent turns and your own messages word for word covers most of what matters; `/ctx-rem model sonnet` trades some savings for a better summary, and `/ctx-rem replace off` leaves `/compact` to Claude Code.
 - Claude Code's own compaction also re-reads up to five recently edited files afterwards; context-rem keeps the recent turns instead, and Claude reads files again as needed.
 - On a machine with managed settings, or signed in with a Team or Enterprise plan, Claude Code's guard (`cc-plugin-sec-default`) lets only the organization's plugins answer compactions. Installed the usual way, context-rem is skipped there: `/compact` shows "its session.compact hook was skipped" and runs Claude Code's own compaction, and the trigger stays off rather than fall back to your main model. Managed settings can make both plugins the organization's: see [Install with managed settings](#install-with-managed-settings).
-- Subagents' compactions are left to Claude Code.
 - `/ctx-rem now`, idle compaction and cold-resume compaction need an interactive terminal session: Desktop's Code tab, SDK and headless sessions refuse a plugin's compaction call. `/compact` and automatic compaction use the cheap model everywhere.
 - On Windows without Git Bash the probe's PreCompact guard can't run.
 

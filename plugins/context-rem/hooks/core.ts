@@ -18,6 +18,8 @@ export type Settings = {
   model: string
   /** Also answer /compact and Claude Code's automatic compaction. */
   replace: boolean
+  /** Also answer subagents' and forks' compactions of their own transcripts. */
+  agents: boolean
 }
 
 export const DEFAULTS: Settings = {
@@ -26,6 +28,7 @@ export const DEFAULTS: Settings = {
   keepTokens: 20_000,
   model: 'haiku',
   replace: true,
+  agents: true,
 }
 
 export const BOUNDS = {
@@ -44,6 +47,7 @@ export function normalizeSettings(raw: unknown): Settings {
     keepTokens: num(r.keepTokens, DEFAULTS.keepTokens, BOUNDS.keepTokens),
     model: typeof r.model === 'string' && isModelName(r.model) ? r.model : DEFAULTS.model,
     replace: typeof r.replace === 'boolean' ? r.replace : DEFAULTS.replace,
+    agents: typeof r.agents === 'boolean' ? r.agents : DEFAULTS.agents,
   }
 }
 
@@ -391,12 +395,15 @@ Never invent anything; where the transcript is unclear, say so. Use short bullet
 const focusLine = (focus: string | undefined) =>
   focus ? `\nThe user asked this summary to focus on: ${clip(focus, 2000)}\n` : ''
 
-export function chunkPrompt(chunk: string, part: number, parts: number, focus?: string): string {
+export function chunkPrompt(chunk: string, part: number, parts: number, focus?: string, subagent = false): string {
+  const whose = subagent
+    ? "\nThis is a subagent's transcript: its first user message is the task its parent agent gave it. Keep that task, what the subagent has found or done so far, and what remains.\n"
+    : ''
   const scope =
     parts === 1
       ? 'Below is the earlier part of the session, oldest first.'
       : `Below is part ${part} of ${parts} of the earlier part of the session, oldest first. Summarize only this part; the parts are merged afterwards.`
-  return `${scope} Tool results are shortened and file contents are left out.\n${focusLine(focus)}\n<transcript>\n${chunk}\n</transcript>`
+  return `${scope} Tool results are shortened and file contents are left out.\n${whose}${focusLine(focus)}\n<transcript>\n${chunk}\n</transcript>`
 }
 
 export function mergePrompt(partials: readonly string[], focus?: string): string {
@@ -561,8 +568,12 @@ export type CompactionRecord = {
   before: number
   /** Context tokens after: the first request after it, as the API counted it. */
   after?: number
-  /** The session's model, which would otherwise have written the summary. */
+  /** The model whose loop this was, which would otherwise have written the summary. */
   mainModel: string
+  /** A subagent's or fork's id when it compacted its own transcript; absent for the main conversation. */
+  agentId?: string
+  /** What the report calls that subagent: its type or name. */
+  agentLabel?: string
   summarizer: Spend
   /** Main-conversation requests since, while this was the latest compaction. */
   requestsSince: number
@@ -609,7 +620,9 @@ export function totalsOf(at: number, records: readonly CompactionRecord[], spend
 
 const LABELS: Record<Trigger, string> = { idle: 'idle', now: '/ctx-rem now', manual: '/compact', auto: 'auto' }
 
-const short = (model: string | undefined) => (model ?? '?').replace(/^claude-/, '').replace(/-\d{8}$/, '')
+/** "anthropic/claude-opus-5-5" → "opus-5-5": gateways prefix a provider. */
+const short = (model: string | undefined) =>
+  (model ?? '?').replace(/^.*\//, '').replace(/^claude-/, '').replace(/-\d{8}$/, '')
 
 /** `/ctx-rem report`: this session's compactions in tokens, and all sessions on this machine. */
 export function reportText(p: {
@@ -623,7 +636,11 @@ export function reportText(p: {
   for (const r of p.records) {
     const e = effectOf(r)
     const size = `${formatTokens(r.before)} → ${r.after === undefined ? '…' : formatTokens(r.after)}`
-    lines.push(`  ${LABELS[r.trigger]} · ${formatDuration(p.now - r.at)} ago · context ${size} tokens`)
+    const where =
+      r.agentId === undefined
+        ? LABELS[r.trigger]
+        : `subagent${r.agentLabel ? ` (${r.agentLabel})` : ''} · ${r.trigger === 'manual' ? '/compact' : 'auto'}`
+    lines.push(`  ${where} · ${formatDuration(p.now - r.at)} ago · context ${size} tokens`)
     if (r.trigger !== 'idle') {
       lines.push(`    summary by ${short(r.summarizer.model)} instead of ${short(r.mainModel)}, which would have read ~${formatTokens(r.before)}`)
     } else if (e.reduction === undefined) {
@@ -643,7 +660,7 @@ export function reportText(p: {
   if (l !== undefined && l.sessions > 0) {
     lines.push(
       `  All sessions here since ${new Date(l.since).toISOString().slice(0, 10)}: ${l.sessions} session${l.sessions === 1 ? '' : 's'} · ${l.compactions} compaction${l.compactions === 1 ? '' : 's'}`,
-      `    ≈${formatTokens(l.fewerRead)} fewer tokens read · main-model summaries avoided: ~${formatTokens(l.mainRead)} tokens of reading · summarizer ${formatTokens(l.summarizerIn)} in, ${formatTokens(l.summarizerOut)} out`,
+      `    ≈${formatTokens(l.fewerRead)} fewer tokens read · ~${formatTokens(l.mainRead)} tokens your models didn't read to write summaries · summarizer ${formatTokens(l.summarizerIn)} in, ${formatTokens(l.summarizerOut)} out`,
     )
   }
   return lines.join('\n')

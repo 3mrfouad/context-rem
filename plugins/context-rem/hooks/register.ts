@@ -80,6 +80,9 @@ let resumeTokens: number | undefined
 let records: CompactionRecord[] = []
 let spend: Spend = NO_SPEND
 let sessionId: string | undefined
+/** Each subagent's model and context size, from its latest request. */
+const agentModels = new Map<string, string>()
+const agentSizes = new Map<string, number>()
 
 export function register(on: On): void {
   on('session.start', async ($, e, next) => {
@@ -90,6 +93,8 @@ export function register(on: On): void {
     records = []
     spend = NO_SPEND
     sessionId = undefined
+    agentModels.clear()
+    agentSizes.clear()
     canStart = e.isInteractive && e.surface === 'terminal'
     try {
       settings = normalizeSettings(await $.store.get(SETTINGS_KEY))
@@ -99,8 +104,8 @@ export function register(on: On): void {
     try {
       await $.command.register({
         name: 'ctx-rem',
-        description: 'Cheap compaction: status, report, now, on/off, keep, min, model',
-        argumentHint: '[status|report|now|on|off|keep <tokens>|min <tokens>|model <name>|replace on|off]',
+        description: 'Cheap compaction: status, report, now, on/off, keep, min, model, replace, agents',
+        argumentHint: '[status|report|now|on|off|keep <tokens>|min <tokens>|model <name>|replace on|off|agents on|off]',
       })
     } catch (err) {
       $.ui.log(`could not add /ctx-rem (${errorText(err)}); compaction still uses ${settings.model}`)
@@ -111,12 +116,15 @@ export function register(on: On): void {
   // ------------------------------------------------------------ compaction
 
   on('session.compact', async ($, e, next) => {
-    // Subagents and forks compact their own transcripts: leave those alone.
-    if (e.agentId !== undefined) return next(e)
+    // A subagent or fork compacting its own transcript: summarized the same
+    // way unless /ctx-rem agents off. It never touches the main conversation's
+    // idle state, and falls back to Claude Code's own compaction.
+    const agentId = e.agentId
+    if (agentId !== undefined && !settings.agents) return next(e)
 
-    const ours = reasonOf(e.instructions)
+    const ours = agentId === undefined ? reasonOf(e.instructions) : undefined
     if (ours === 'probe') return { skip: PROBE_OK }
-    if (ours === undefined && !settings.replace) return viaCore($, e, next)
+    if (agentId === undefined && ours === undefined && !settings.replace) return viaCore($, e, next)
     // Claude Code precomputes a summary ahead of auto-compaction; that
     // compaction comes here anyway, so summarize once, then.
     if (e.trigger === 'precompute') return { skip: 'context-rem: summarizes when the compaction runs' }
@@ -128,15 +136,16 @@ export function register(on: On): void {
     const plan = planCompaction(e.messages, settings.keepTokens)
     if (!plan.ok) {
       if (ours === 'now') $.ui.log(`not compacted · ${plan.reason}`)
-      return mayFallBack ? viaCore($, e, next) : { skip: `context-rem: ${plan.reason}` }
+      if (!mayFallBack) return { skip: `context-rem: ${plan.reason}` }
+      return agentId === undefined ? viaCore($, e, next) : next(e)
     }
 
     const [usage, model] = await Promise.all([$.session.usage(), $.session.model()])
-    const made = await summarize($, plan.head, focus, next.signal)
+    const made = await summarize($, plan.head, focus, next.signal, agentId !== undefined)
     if (!made.ok) {
       if (mayFallBack) {
         $.ui.log(`${made.reason}; Claude Code compacts with its own model instead`)
-        return viaCore($, e, next)
+        return agentId === undefined ? viaCore($, e, next) : next(e)
       }
       if (ours === 'now') $.ui.log(`not compacted · ${made.reason}`)
       return { skip: `context-rem: ${made.reason}` }
@@ -149,15 +158,25 @@ export function register(on: On): void {
     const record: CompactionRecord = {
       at: await $.clock.now(),
       trigger: (ours ?? (e.trigger === 'auto' ? 'auto' : 'manual')) as Trigger,
-      before: usage.context.tokens ?? resumeTokens ?? estimateTokens(e.messages),
-      mainModel: model,
+      before:
+        agentId === undefined
+          ? (usage.context.tokens ?? resumeTokens ?? estimateTokens(e.messages))
+          : (agentSizes.get(agentId) ?? estimateTokens(e.messages)),
+      mainModel: agentId === undefined ? model : (agentModels.get(agentId) ?? model),
       summarizer: made.spend,
       requestsSince: 0,
+      ...(agentId !== undefined && { agentId, agentLabel: await agentLabelOf($, agentId) }),
     }
     records.push(record)
-    noteCompacted()
+    if (agentId === undefined) noteCompacted()
+    const what =
+      agentId !== undefined
+        ? `compacted a subagent${record.agentLabel ? ` (${record.agentLabel})` : ''}`
+        : record.trigger === 'idle'
+          ? 'compacted while idle'
+          : 'compacted'
     $.ui.log(
-      `${record.trigger === 'idle' ? 'compacted while idle' : 'compacted'}: ${plan.head.length} older messages ` +
+      `${what}: ${plan.head.length} older messages ` +
         `(~${formatTokens(plan.headTokens)} tokens) → ~${formatTokens(tokensOfChars(text.length))}-token summary by ${made.model}; ` +
         `kept the last ${plan.tail.length} (~${formatTokens(plan.tailTokens)}) word for word · ` +
         `summarizer ${formatTokens(made.spend.input)} in, ${formatTokens(made.spend.output)} out`,
@@ -174,13 +193,20 @@ export function register(on: On): void {
 
   // --------------------------------------------------------- turns and idle
 
-  // Each request of the main conversation: the first after a compaction
-  // gives its exact size, and every one counts toward the report.
+  // Each request: the first after a compaction gives its exact size, and the
+  // main conversation's count toward the report. A subagent's also give its
+  // model and size, for when it compacts.
   on('turn.step', async function* ($, e, next) {
     const result = yield* next(e)
-    const latest = records.at(-1)
-    if (e.agentId === undefined && result.usage && latest !== undefined) {
-      latest.after ??= inputOf(result.usage)
+    if (!result.usage) return result
+    const size = inputOf(result.usage)
+    const latest = latestFor(e.agentId)
+    if (e.agentId !== undefined) {
+      agentModels.set(e.agentId, e.model)
+      agentSizes.set(e.agentId, size)
+      if (latest !== undefined) latest.after ??= size
+    } else if (latest !== undefined) {
+      latest.after ??= size
       latest.requestsSince += 1
     }
     return result
@@ -226,6 +252,8 @@ export function register(on: On): void {
     records = []
     spend = NO_SPEND
     sessionId = undefined
+    agentModels.clear()
+    agentSizes.clear()
     await saving
     return next(e)
   })
@@ -284,6 +312,18 @@ export function register(on: On): void {
       return show(`summaries are written by ${value}`)
     }
 
+    if (sub === 'agents') {
+      const v = value?.toLowerCase()
+      if (v !== 'on' && v !== 'off') return show('/ctx-rem agents on|off')
+      settings = { ...settings, agents: v === 'on' }
+      await saveSettings($)
+      return show(
+        settings.agents
+          ? `subagents' compactions use ${settings.model}`
+          : "subagents' compactions left to Claude Code",
+      )
+    }
+
     if (sub === 'replace') {
       const v = value?.toLowerCase()
       if (v !== 'on' && v !== 'off') return show('/ctx-rem replace on|off')
@@ -312,9 +352,26 @@ const HELP = [
   '  /ctx-rem min 100k   smallest context idle compaction acts on',
   '  /ctx-rem model haiku   model that writes summaries',
   '  /ctx-rem replace on|off   use the cheap model for /compact and auto-compaction too',
+  "  /ctx-rem agents on|off    use it for subagents' compactions too",
 ].join('\n')
 
 const show = (text: string) => ({ text, isTextDisplayOnly: true as const })
+
+/** The latest compaction of this loop: a subagent's by id, or the main conversation's. */
+function latestFor(agentId: string | undefined): CompactionRecord | undefined {
+  for (let i = records.length - 1; i >= 0; i--) if (records[i]!.agentId === agentId) return records[i]
+  return undefined
+}
+
+/** A subagent's type or name, for the log line and the report. */
+async function agentLabelOf($: EngineInterface, agentId: string): Promise<string | undefined> {
+  try {
+    const agent = (await $.agent.list()).find(a => a.id === agentId)
+    return agent?.name ?? agent?.type
+  } catch {
+    return undefined
+  }
+}
 
 /** Lets Claude Code's own compaction run, and notes that it did. */
 async function viaCore(
@@ -344,6 +401,7 @@ async function summarize(
   head: readonly SessionMessage[],
   focus: string | undefined,
   signal: AbortSignal,
+  subagent = false,
 ): Promise<Made> {
   const chunks = chunkEntries(renderTranscript(head), CHUNK_CHARS)
   if (chunks.length === 0) return { ok: false, reason: 'nothing to summarize' }
@@ -358,7 +416,7 @@ async function summarize(
   }
 
   if (chunks.length === 1) {
-    const r = await complete($, chunkPrompt(chunks[0]!, 1, 1, focus), FINAL_MAX_TOKENS, signal)
+    const r = await complete($, chunkPrompt(chunks[0]!, 1, 1, focus, subagent), FINAL_MAX_TOKENS, signal)
     if (!r.ok) return r
     tally(r)
     const summary = extractSummary(r.text)
@@ -368,7 +426,7 @@ async function summarize(
   }
 
   const parts = await Promise.all(
-    chunks.map((chunk, i) => complete($, chunkPrompt(chunk, i + 1, chunks.length, focus), PART_MAX_TOKENS, signal)),
+    chunks.map((chunk, i) => complete($, chunkPrompt(chunk, i + 1, chunks.length, focus, subagent), PART_MAX_TOKENS, signal)),
   )
   const partials: string[] = []
   for (const r of parts) {
@@ -529,6 +587,7 @@ async function statusText($: EngineInterface): Promise<string> {
     `  Idle compaction: ${idle}`,
     `  Summaries: ${settings.model}, keeping ~${formatTokens(settings.keepTokens)} tokens of recent turns word for word`,
     `  /compact and auto-compaction: ${settings.replace ? `use ${settings.model}` : "Claude Code's own"}`,
+    `  Subagents' compactions: ${settings.agents ? `use ${settings.model}` : "Claude Code's own"}`,
     `  This session: ${records.length} compaction${records.length === 1 ? '' : 's'} · /ctx-rem report for what they changed · /ctx-rem help for commands`,
   )
   return lines.join('\n')

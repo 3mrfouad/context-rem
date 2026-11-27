@@ -8,6 +8,7 @@ import {
   SUMMARY_PREFIX,
   carriedMessages,
   chunkEntries,
+  chunkPrompt,
   clip,
   earlierUserMessages,
   extractSummary,
@@ -166,6 +167,13 @@ describe('small parts', () => {
     const managed = startFailureText("context-rem: $.command.run: an organization's mod can't call a tool or command a person's mod registered", 'haiku')
     expect(managed).toContain('List context-rem-trigger@context-rem in managed appendPlugins too')
     expect(startFailureText('unknown command', 'haiku')).toContain('Is the context-rem-trigger plugin enabled?')
+  })
+
+  test('a subagent\u2019s transcript gets a note about its task', () => {
+    expect(chunkPrompt('x', 1, 1, undefined, true)).toContain("This is a subagent's transcript")
+    expect(chunkPrompt('x', 1, 1)).not.toContain('subagent')
+    expect(normalizeSettings({ agents: false }).agents).toBe(false)
+    expect(normalizeSettings({}).agents).toBe(true)
   })
 
   test('settings are filled and clamped', () => {
