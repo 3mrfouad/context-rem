@@ -1,17 +1,20 @@
 {
   "name": "context-rem",
-  "description": "Cheaper long Claude Code sessions: a small model writes compaction summaries, and idle sessions compact once the prompt cache has expired.",
-  "owner": { "name": "Amr Fouad", "url": "https://github.com/3mrfouad" },
+  "description": "context-rem: compaction summaries from a smaller model.",
+  "owner": {
+    "name": "Amr Fouad",
+    "url": "https://github.com/3mrfouad"
+  },
   "plugins": [
     {
       "name": "context-rem",
       "source": "./plugins/context-rem",
-      "description": "Answers every compaction with a summary written by a cheap model (Haiku by default), keeps recent turns and every message you typed word for word, and compacts idle sessions once the prompt cache has expired."
+      "description": "Writes compaction summaries with a smaller model and keeps the messages you typed as you wrote them. Can also compact a session after its prompt cache has expired."
     },
     {
       "name": "context-rem-trigger",
       "source": "./plugins/context-rem-trigger",
-      "description": "Helper that context-rem installs with it: starts its compactions, since Claude Code never lets a mod answer a compaction that the same mod started."
+      "description": "Starts context-rem's compactions when you ask, or when a session is idle. Installed with context-rem."
     }
   ]
 }

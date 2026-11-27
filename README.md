@@ -3,9 +3,9 @@
 [![Tests](https://github.com/3mrfouad/context-rem/actions/workflows/test.yml/badge.svg)](https://github.com/3mrfouad/context-rem/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-Named after REM sleep, when the brain sorts the day's memories: context-rem tidies a session's context while you're away.
+<img src="assets/icon.png" alt="" width="72" align="right">
 
-Cheaper long Claude Code sessions. When a session compacts, a small model (Haiku by default) writes the summary instead of your main model, and the recent turns and every message you typed are kept word for word. When a session sits idle long enough for the prompt cache to expire, it compacts on its own, so your next message re-caches a small context instead of the whole session.
+A Claude Code plugin that writes compaction summaries with a smaller model (Haiku by default) instead of your main model. The recent turns and every message you typed are kept as they were. When a session has been idle long enough for its prompt cache to expire, it compacts on its own, so your next message re-caches a smaller context instead of the whole session. The name comes from REM sleep, when the brain sorts the day's memories.
 
 ## Why
 

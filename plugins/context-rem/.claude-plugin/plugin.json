@@ -2,9 +2,26 @@
   "name": "context-rem",
   "displayName": "Context REM",
   "version": "0.2.0",
-  "description": "Cheaper long sessions: a small model (Haiku by default) writes compaction summaries instead of your main model, recent turns and every message you typed stay word for word, and idle sessions compact once the prompt cache has expired.",
-  "author": { "name": "Amr Fouad", "url": "https://github.com/3mrfouad" },
+  "description": "Writes compaction summaries with a smaller model and keeps the messages you typed as you wrote them. Can also compact a session after its prompt cache has expired.",
+  "author": {
+    "name": "Amr Fouad",
+    "url": "https://github.com/3mrfouad"
+  },
   "license": "MIT",
-  "keywords": ["compaction", "context", "prompt-cache", "cost", "haiku", "idle"],
-  "dependencies": ["context-rem-trigger"]
+  "keywords": [
+    "compaction",
+    "context",
+    "prompt-cache",
+    "cost",
+    "haiku",
+    "idle"
+  ],
+  "dependencies": [
+    "context-rem-trigger"
+  ],
+  "homepage": "https://github.com/3mrfouad/context-rem",
+  "repository": "https://github.com/3mrfouad/context-rem",
+  "network": {
+    "hosts": []
+  }
 }

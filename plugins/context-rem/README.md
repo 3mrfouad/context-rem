@@ -1,5 +1,11 @@
 # context-rem
 
-Cheaper long Claude Code sessions. Compactions (`/compact`, automatic, idle, and subagents') are answered with a summary written by a cheap model (Haiku by default) instead of your main model. The most recent turns and every message you typed are kept word for word. Idle sessions compact once the prompt cache has expired, so the next turn re-caches a small context. `/ctx-rem` shows the cache state and settings.
+Writes Claude Code's compaction summaries with a smaller model (Haiku by default) instead of your main model, and keeps the messages you typed as you wrote them. It can also compact a session after its prompt cache has expired, so the next message re-caches a smaller context. `/ctx-rem` shows the current state.
 
-Installs with its companion `context-rem-trigger`. See the [repository README](https://github.com/3mrfouad/context-rem) for how it works, settings, and limits.
+Install (Claude Code 2.1.287 or later):
+
+```
+/plugin install context-rem --marketplace 3mrfouad/context-rem
+```
+
+This also installs its companion, `context-rem-trigger`. How it works, settings and limits are in the [repository README](https://github.com/3mrfouad/context-rem).
