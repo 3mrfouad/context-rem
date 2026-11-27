@@ -45,13 +45,28 @@ export function normalizeSettings(raw: unknown): Settings {
     idle: typeof r.idle === 'boolean' ? r.idle : DEFAULTS.idle,
     idleMinTokens: num(r.idleMinTokens, DEFAULTS.idleMinTokens, BOUNDS.idleMinTokens),
     keepTokens: num(r.keepTokens, DEFAULTS.keepTokens, BOUNDS.keepTokens),
-    model: typeof r.model === 'string' && isModelName(r.model) ? r.model : DEFAULTS.model,
+    model: typeof r.model === 'string' && isModelList(r.model) ? r.model : DEFAULTS.model,
     replace: typeof r.replace === 'boolean' ? r.replace : DEFAULTS.replace,
     agents: typeof r.agents === 'boolean' ? r.agents : DEFAULTS.agents,
   }
 }
 
 export const isModelName = (s: string): boolean => /^[A-Za-z0-9][A-Za-z0-9.:_\-[\]/@]{0,99}$/.test(s)
+
+/** Models to try in order, as in "haiku,sonnet": the next one writes the summary if one fails. */
+export const modelsOf = (setting: string): string[] =>
+  setting
+    .split(',')
+    .map(m => m.trim())
+    .filter(m => m !== '')
+
+export const isModelList = (s: string): boolean => {
+  const models = modelsOf(s)
+  return models.length >= 1 && models.length <= 4 && models.length === s.split(',').length && models.every(isModelName)
+}
+
+/** "haiku" or "haiku, then sonnet". */
+export const describeModels = (setting: string): string => modelsOf(setting).join(', then ')
 
 const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n))
 

@@ -15,16 +15,19 @@ type World = {
   setModel: (answer: 'ok' | 'fail') => void
   setStepTokens: (n: number) => void
   setCoreUsage: (u: Record<string, number>) => void
+  failModel: (model: string) => void
+  models: string[]
 }
 
 /** The world beneath the plugin: clock, store, model, usage, and Claude Code's own compaction. */
 function world(on: On): World {
-  const w = { logs: [] as string[], prompts: [] as string[], triggers: [] as string[] }
+  const w = { logs: [] as string[], prompts: [] as string[], triggers: [] as string[], models: [] as string[] }
   let current = usage({})
   let state: 'idle' | 'busy' = 'idle'
   let answer: 'ok' | 'fail' = 'ok'
   let stepTokens = 30_000
   let coreUsage: Record<string, number> | undefined
+  const failing = new Set<string>()
   const clock = mock.clock(on, { now: 0 })
   mock.store(on)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -45,11 +48,12 @@ function world(on: On): World {
   on('session.model', () => ({ value: 'claude-opus-5-5' }))
   on('model.complete', ($, e) => {
     w.prompts.push(String(e.prompt))
-    if (answer === 'fail') {
+    w.models.push(String(e.model))
+    if (answer === 'fail' || failing.has(String(e.model))) {
       return { value: { isAnswered: false, reason: 'api-error', status: 529, error: 'overloaded', usage: zero } } as never
     }
     return {
-      value: { isAnswered: true, text: SUMMARY, model: 'claude-haiku-5-5', usage: { ...zero, input_tokens: 20_000, output_tokens: 300 } },
+      value: { isAnswered: true, text: SUMMARY, model: `claude-${String(e.model)}-5-5`, usage: { ...zero, input_tokens: 20_000, output_tokens: 300 } },
     } as never
   })
   on('command.run', { command: TRIGGER_COMMAND }, ($, e) => {
@@ -75,6 +79,9 @@ function world(on: On): World {
     },
     setCoreUsage: u => {
       coreUsage = u
+    },
+    failModel: m => {
+      failing.add(m)
     },
   }
 }
@@ -141,7 +148,7 @@ describe('compaction', () => {
     w.setModel('fail')
     await $.session.start(SESSION)
     const result = await compact($, 'plugin', conversation(8), { instructions: 'context-rem:idle' })
-    expect(result.skip).toStartWith('context-rem: haiku did not answer')
+    expect(result.skip).toStartWith('context-rem: no summary model answered (haiku: API error 529')
   })
 
   test('the probe is declined without a model call', async ($, on) => {
@@ -460,6 +467,17 @@ describe('/ctx-rem', () => {
     expect(text).toContain('compacting with haiku')
     await w.clock.settle()
     expect(w.triggers).toEqual(['context-rem:now'])
+  })
+
+  test('model haiku,sonnet: sonnet writes the summary when haiku fails', async ($, on) => {
+    const w = world(on)
+    w.failModel('haiku')
+    await $.session.start(SESSION)
+    expect((await run($, 'model haiku,sonnet')).text).toContain('written by haiku, then sonnet')
+    const result = await compact($, 'manual', conversation(8))
+    expect(result.messages?.[0]?.text).toContain('written by sonnet-5-5')
+    expect(w.models).toEqual(['haiku', 'sonnet'])
+    expect((await run($, 'model haiku,,sonnet')).text).toContain('up to four to try in order')
   })
 
   test('settings change, are checked, and persist', async ($, on) => {

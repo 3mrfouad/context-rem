@@ -47,7 +47,9 @@ import {
   formatDuration,
   formatTokens,
   inputOf,
-  isModelName,
+  describeModels,
+  isModelList,
+  modelsOf,
   mergePrompt,
   normalizeSettings,
   parseTokens,
@@ -335,10 +337,12 @@ export function register(on: On): void {
     }
 
     if (sub === 'model') {
-      if (value === undefined || !isModelName(value)) return show('name a model, like /ctx-rem model haiku')
+      if (value === undefined || !isModelList(value)) {
+        return show('name a model, or up to four to try in order, like /ctx-rem model haiku or /ctx-rem model haiku,sonnet')
+      }
       settings = { ...settings, model: value }
       await saveSettings($)
-      return show(`summaries are written by ${value}`)
+      return show(`summaries are written by ${describeModels(value)}`)
     }
 
     if (sub === 'agents') {
@@ -380,7 +384,7 @@ const HELP = [
   '  /ctx-rem on|off     compact automatically once the prompt cache has expired',
   '  /ctx-rem keep 20k   recent turns kept word for word (tokens)',
   '  /ctx-rem min 100k   smallest context idle compaction acts on',
-  '  /ctx-rem model haiku   model that writes summaries',
+  '  /ctx-rem model haiku   model that writes summaries; haiku,sonnet tries sonnet if haiku fails',
   '  /ctx-rem replace on|off   use the cheap model for /compact and auto-compaction too',
   "  /ctx-rem agents on|off    use it for subagents' compactions too",
 ].join('\n')
@@ -520,17 +524,23 @@ type Completion =
   | { ok: true; text: string; usage: Parameters<typeof addSpend>[2]; model?: string }
   | { ok: false; reason: string }
 
+/** One summarizer call, trying each configured model in turn until one answers. */
 async function complete($: EngineInterface, prompt: string, maxTokens: number, signal: AbortSignal): Promise<Completion> {
-  try {
-    const r = await $.model.complete(
-      { model: settings.model, system: SUMMARY_SYSTEM, prompt, maxTokens, timeoutMs: CALL_TIMEOUT_MS },
-      { signal },
-    )
-    if (r.isAnswered) return { ok: true, text: r.text, usage: r.usage, model: r.model }
-    return { ok: false, reason: `${settings.model} did not answer (${describeFailure(r)})` }
-  } catch (err) {
-    return { ok: false, reason: `${settings.model} refused the request (${errorText(err)})` }
+  const failures: string[] = []
+  for (const model of modelsOf(settings.model)) {
+    if (signal.aborted) break
+    try {
+      const r = await $.model.complete(
+        { model, system: SUMMARY_SYSTEM, prompt, maxTokens, timeoutMs: CALL_TIMEOUT_MS },
+        { signal },
+      )
+      if (r.isAnswered) return { ok: true, text: r.text, usage: r.usage, model: r.model ?? model }
+      failures.push(`${model}: ${describeFailure(r)}`)
+    } catch (err) {
+      failures.push(`${model}: refused (${errorText(err)})`)
+    }
   }
+  return { ok: false, reason: `no summary model answered (${failures.join('; ') || 'cancelled'})` }
 }
 
 function describeFailure(r: { reason: string; status?: number | null; error?: string }): string {
@@ -675,7 +685,7 @@ async function statusText($: EngineInterface): Promise<string> {
       : 'off'
   lines.push(
     `  Idle compaction: ${idle}`,
-    `  Summaries: ${settings.model}, keeping ~${formatTokens(settings.keepTokens)} tokens of recent turns word for word`,
+    `  Summaries: ${describeModels(settings.model)}, keeping ~${formatTokens(settings.keepTokens)} tokens of recent turns word for word`,
     `  /compact and auto-compaction: ${settings.replace ? `use ${settings.model}` : "Claude Code's own"}`,
     `  Subagents' compactions: ${settings.agents ? `use ${settings.model}` : "Claude Code's own"}`,
     `  This session: ${records.length} compaction${records.length === 1 ? '' : 's'} · /ctx-rem report for what they changed · /ctx-rem help for commands`,

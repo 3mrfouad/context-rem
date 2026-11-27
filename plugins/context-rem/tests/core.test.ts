@@ -18,6 +18,8 @@ import {
   reasonOf,
   renderTranscript,
   startFailureText,
+  describeModels,
+  isModelList,
   statePackOf,
   effectOf,
   summaryRowText,
@@ -201,6 +203,15 @@ describe('small parts', () => {
     expect(chunkPrompt('x', 1, 1)).not.toContain('subagent')
     expect(normalizeSettings({ agents: false }).agents).toBe(false)
     expect(normalizeSettings({}).agents).toBe(true)
+  })
+
+  test('a model list is checked and described', () => {
+    expect(isModelList('haiku')).toBe(true)
+    expect(isModelList('haiku,sonnet')).toBe(true)
+    expect(isModelList('haiku,,sonnet')).toBe(false)
+    expect(isModelList('a,b,c,d,e')).toBe(false)
+    expect(describeModels('haiku, sonnet')).toBe('haiku, then sonnet')
+    expect(normalizeSettings({ model: 'haiku,sonnet' }).model).toBe('haiku,sonnet')
   })
 
   test('settings are filled and clamped', () => {

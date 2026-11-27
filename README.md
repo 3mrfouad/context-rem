@@ -83,7 +83,7 @@ Nothing to do: `/compact`, Claude Code's automatic compaction and idle sessions 
 | `/ctx-rem on` / `off` | Compact automatically once the prompt cache has expired (default on) |
 | `/ctx-rem keep 20k` | Recent turns kept word for word, in tokens (default 20k) |
 | `/ctx-rem min 100k` | Smallest context idle compaction acts on (default 100k) |
-| `/ctx-rem model haiku` | Model that writes summaries (default `haiku`; `sonnet` for richer summaries) |
+| `/ctx-rem model haiku` | Model that writes summaries (default `haiku`). A list such as `haiku,sonnet` is tried in order, so if a gateway refuses one model the next writes the summary instead of your main model |
 | `/ctx-rem replace on` / `off` | Use the cheap model for `/compact` and automatic compaction too (default on) |
 | `/ctx-rem agents on` / `off` | Use it for subagents' compactions too (default on) |
 
