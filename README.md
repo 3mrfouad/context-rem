@@ -129,8 +129,10 @@ On a subscription, Claude Code itself compacts sessions of 200k tokens or more a
 The same summarizer runs in [Pi](https://pi.dev) as an extension; tested with Pi 1.7.0.
 
 ```bash
-pi install git:github.com/3mrfouad/context-rem
+pi install npm:context-rem
 ```
+
+or straight from this repository: `pi install git:github.com/3mrfouad/context-rem`.
 
 - `/compact` and Pi's automatic compaction get their summary from `anthropic/claude-haiku-5-5` by default. Pi keeps the recent messages from its own cut point; the messages you typed and the state pack are kept as in Claude Code, and Pi's previous summary is merged in.
 - If no summary model answers, Pi compacts the usual way. A compaction context-rem started itself is cancelled instead.

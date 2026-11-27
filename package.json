@@ -1,13 +1,23 @@
 {
   "name": "context-rem",
   "version": "0.3.0",
-  "private": true,
   "description": "Compaction summaries from a smaller model, for Claude Code and Pi.",
-  "keywords": ["pi-package"],
+  "keywords": [
+    "pi-package"
+  ],
   "license": "MIT",
   "type": "module",
+  "homepage": "https://github.com/3mrfouad/context-rem",
   "repository": "github:3mrfouad/context-rem",
+  "files": [
+    "pi/context-rem.ts",
+    "plugins/context-rem/hooks/core.ts",
+    "CHANGELOG.md",
+    "assets/icon.png"
+  ],
   "pi": {
-    "extensions": ["./pi/context-rem.ts"]
+    "extensions": [
+      "./pi/context-rem.ts"
+    ]
   }
 }
