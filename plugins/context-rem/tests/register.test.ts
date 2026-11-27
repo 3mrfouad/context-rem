@@ -14,6 +14,7 @@ type World = {
   setState: (s: 'idle' | 'busy') => void
   setModel: (answer: 'ok' | 'fail') => void
   setStepTokens: (n: number) => void
+  setCoreUsage: (u: Record<string, number>) => void
 }
 
 /** The world beneath the plugin: clock, store, model, usage, and Claude Code's own compaction. */
@@ -23,6 +24,7 @@ function world(on: On): World {
   let state: 'idle' | 'busy' = 'idle'
   let answer: 'ok' | 'fail' = 'ok'
   let stepTokens = 30_000
+  let coreUsage: Record<string, number> | undefined
   const clock = mock.clock(on, { now: 0 })
   mock.store(on)
   on('session.start', ($, e) => ({ cwd: e.cwd }))
@@ -55,7 +57,7 @@ function world(on: On): World {
     return {}
   })
   // Claude Code's own compaction, beneath every plugin.
-  on('session.compact', () => ({ messages: [{ role: 'user', text: 'CORE', toolUses: [] }] }))
+  on('session.compact', () => ({ messages: [{ role: 'user', text: 'CORE', toolUses: [] }], ...(coreUsage && { usage: coreUsage }) }) as never)
   return {
     ...w,
     clock,
@@ -70,6 +72,9 @@ function world(on: On): World {
     },
     setStepTokens: n => {
       stepTokens = n
+    },
+    setCoreUsage: u => {
+      coreUsage = u
     },
   }
 }
@@ -363,6 +368,25 @@ describe('report', () => {
     await step($, 0, { id: 'a1', model: 'anthropic/claude-opus-5-5' })
     await compact($, 'auto', conversation(8), { agentId: 'a1' })
     expect((await run($, 'report')).text).toContain('instead of opus-5-5,')
+  })
+
+  test('Claude Code\u2019s own compaction is recorded with its measured tokens, and exported as JSON', async ($, on) => {
+    const w = world(on)
+    w.setUsage(usage({ tokens: 150_000, expiresAt: 600_000, isWarm: true }))
+    w.setCoreUsage({ input_tokens: 2_000, output_tokens: 6_100, cache_read_input_tokens: 148_000, cache_creation_input_tokens: 0 })
+    await $.session.start(SESSION)
+    await run($, 'replace off')
+    await compact($, 'manual', conversation(8))
+    await run($, 'replace on')
+    await compact($, 'manual', conversation(8))
+    const text = (await run($, 'report')).text ?? ''
+    expect(text).toContain('by Claude Code (opus-5-5): read 150k, wrote 6.1k (measured)')
+    expect(text).toContain("Claude Code's own compactions, measured: 1 · read 150k, wrote 6.1k")
+    const data = JSON.parse((await run($, 'report json')).text ?? '{}')
+    const compactions = data.sessions.at(-1).compactions
+    expect(compactions.map((c: { by: string }) => c.by)).toEqual(['claude-code', 'context-rem'])
+    expect(compactions[0].claudeCode).toEqual({ input: 150_000, output: 6_100 })
+    expect(compactions[1].summarizer).toEqual({ model: 'haiku-5-5', calls: 1, input: 20_000, output: 300 })
   })
 
   test('with nothing compacted it says so', async ($, on) => {

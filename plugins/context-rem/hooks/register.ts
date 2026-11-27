@@ -52,6 +52,7 @@ import {
   planCompaction,
   reasonOf,
   renderTranscript,
+  reportJson,
   reportText,
   startFailureText,
   statePackOf,
@@ -121,7 +122,7 @@ export function register(on: On): void {
     // way unless /ctx-rem agents off. It never touches the main conversation's
     // idle state, and falls back to Claude Code's own compaction.
     const agentId = e.agentId
-    if (agentId !== undefined && !settings.agents) return next(e)
+    if (agentId !== undefined && !settings.agents) return viaCore($, e, next)
 
     const ours = agentId === undefined ? reasonOf(e.instructions) : undefined
     if (ours === 'probe') return { skip: PROBE_OK }
@@ -138,7 +139,7 @@ export function register(on: On): void {
     if (!plan.ok) {
       if (ours === 'now') $.ui.log(`not compacted · ${plan.reason}`)
       if (!mayFallBack) return { skip: `context-rem: ${plan.reason}` }
-      return agentId === undefined ? viaCore($, e, next) : next(e)
+      return viaCore($, e, next)
     }
 
     const [usage, model] = await Promise.all([$.session.usage(), $.session.model()])
@@ -146,7 +147,7 @@ export function register(on: On): void {
     if (!made.ok) {
       if (mayFallBack) {
         $.ui.log(`${made.reason}; Claude Code compacts with its own model instead`)
-        return agentId === undefined ? viaCore($, e, next) : next(e)
+        return viaCore($, e, next)
       }
       if (ours === 'now') $.ui.log(`not compacted · ${made.reason}`)
       return { skip: `context-rem: ${made.reason}` }
@@ -266,7 +267,7 @@ export function register(on: On): void {
     const sub = word.toLowerCase()
 
     if (sub === 'status') return show(await statusText($))
-    if (sub === 'report') return show(await reportFor($))
+    if (sub === 'report') return show(value === 'json' || value === '--json' ? await reportJsonFor($) : await reportFor($))
 
     if (sub === 'now') {
       if (!canStart) return show(`/ctx-rem now needs an interactive terminal session; /compact here still uses ${settings.model}`)
@@ -347,6 +348,7 @@ const HELP = [
   'context-rem commands:',
   '  /ctx-rem            status: context size, prompt cache, settings',
   '  /ctx-rem report     what compactions cost and saved, this session and all sessions here',
+  '  /ctx-rem report json   every stored compaction as JSON, for your own analysis',
   '  /ctx-rem now        compact now with the cheap model',
   '  /ctx-rem on|off     compact automatically once the prompt cache has expired',
   '  /ctx-rem keep 20k   recent turns kept word for word (tokens)',
@@ -374,14 +376,35 @@ async function agentLabelOf($: EngineInterface, agentId: string): Promise<string
   }
 }
 
-/** Lets Claude Code's own compaction run, and notes that it did. */
+/**
+ * Lets Claude Code's own compaction run, records what its request measured
+ * for the report, and notes the compaction for the idle timer.
+ */
 async function viaCore(
   $: EngineInterface,
   e: SessionCompactInput,
   next: (e: SessionCompactInput) => Promise<SessionCompactResult>,
 ): Promise<SessionCompactResult> {
+  const agentId = e.agentId
+  const [usage, model] = await Promise.all([$.session.usage(), $.session.model()])
   const result = await next(e)
-  if (result.skip === undefined && e.trigger !== 'precompute') noteCompacted()
+  if (result.skip !== undefined || e.trigger === 'precompute') return result
+  if (agentId === undefined) noteCompacted()
+  records.push({
+    at: await $.clock.now(),
+    trigger: e.trigger === 'auto' ? 'auto' : 'manual',
+    by: 'claude-code',
+    before:
+      agentId === undefined
+        ? (usage.context.tokens ?? resumeTokens ?? estimateTokens(e.messages))
+        : (agentSizes.get(agentId) ?? estimateTokens(e.messages)),
+    mainModel: agentId === undefined ? model : (agentModels.get(agentId) ?? model),
+    summarizer: NO_SPEND,
+    requestsSince: 0,
+    ...(result.usage !== undefined && { mainUsage: result.usage }),
+    ...(agentId !== undefined && { agentId, agentLabel: await agentLabelOf($, agentId) }),
+  })
+  await saveReport($)
   return result
 }
 
@@ -533,6 +556,22 @@ async function saveReport($: EngineInterface): Promise<void> {
   }
 }
 
+async function reportJsonFor($: EngineInterface): Promise<string> {
+  const now = await $.clock.now()
+  let all: Reports = {}
+  try {
+    all = { ...((await $.store.get(REPORTS_KEY)) as Reports | undefined) }
+  } catch {
+    all = {}
+  }
+  try {
+    all[sessionId ?? (await $.session.id())] = totalsOf(now, records, spend)
+  } catch {
+    // no session id: report what is stored
+  }
+  return reportJson(Object.entries(all).sort(([, a], [, b]) => a.at - b.at))
+}
+
 async function reportFor($: EngineInterface): Promise<string> {
   const now = await $.clock.now()
   let lifetime: Parameters<typeof reportText>[0]['lifetime']
@@ -540,7 +579,7 @@ async function reportFor($: EngineInterface): Promise<string> {
     const current = sessionId ?? (await $.session.id())
     const all = { ...((await $.store.get(REPORTS_KEY)) as Reports | undefined) }
     all[current] = totalsOf(now, records, spend)
-    const list = Object.values(all).filter(r => r.compactions > 0)
+    const list = Object.values(all).filter(r => r.compactions > 0 || (r.coreCompactions ?? 0) > 0)
     if (list.length > 0) {
       const sum = (f: (r: SessionTotals) => number) => list.reduce((n, r) => n + (f(r) || 0), 0)
       lifetime = {
@@ -551,6 +590,9 @@ async function reportFor($: EngineInterface): Promise<string> {
         mainRead: sum(r => r.mainRead),
         summarizerIn: sum(r => r.summarizerIn),
         summarizerOut: sum(r => r.summarizerOut),
+        coreCompactions: sum(r => r.coreCompactions ?? 0),
+        coreIn: sum(r => r.coreIn ?? 0),
+        coreOut: sum(r => r.coreOut ?? 0),
       }
     }
   } catch {

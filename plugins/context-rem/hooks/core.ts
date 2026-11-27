@@ -639,6 +639,10 @@ export const addSpend = (s: Spend, model: string | undefined, u: Usage): Spend =
 export type CompactionRecord = {
   at: number
   trigger: Trigger
+  /** Who wrote the summary: context-rem, or Claude Code's own compaction. */
+  by?: 'context-rem' | 'claude-code'
+  /** Claude Code's own summarizer request, as the API reported it, when it ran. */
+  mainUsage?: Usage
   /** Context tokens before: the last request's input, as Claude Code counted it. */
   before: number
   /** Context tokens after: the first request after it, as the API counted it. */
@@ -668,6 +672,8 @@ export type Effect = { reduction?: number; fewerRead: number; mainRead: number }
 
 export function effectOf(r: CompactionRecord): Effect {
   const reduction = r.after === undefined ? undefined : Math.max(0, r.before - r.after)
+  // Claude Code's own compactions are the baseline the others are measured against.
+  if (r.by === 'claude-code') return { reduction, fewerRead: 0, mainRead: 0 }
   if (r.trigger !== 'idle') return { reduction, fewerRead: 0, mainRead: r.before }
   return { reduction, fewerRead: (reduction ?? 0) * r.requestsSince, mainRead: 0 }
 }
@@ -679,17 +685,29 @@ export type SessionTotals = {
   mainRead: number
   summarizerIn: number
   summarizerOut: number
+  /** Claude Code's own compactions, measured: how many, and their request's tokens. */
+  coreCompactions?: number
+  coreIn?: number
+  coreOut?: number
+  /** This session's compactions, for /ctx-rem report json (the newest 50). */
+  records?: CompactionRecord[]
 }
 
 export function totalsOf(at: number, records: readonly CompactionRecord[], spend: Spend): SessionTotals {
-  const effects = records.map(effectOf)
+  const ours = records.filter(r => r.by !== 'claude-code')
+  const core = records.filter(r => r.by === 'claude-code')
+  const effects = ours.map(effectOf)
   return {
     at,
-    compactions: records.length,
+    compactions: ours.length,
     fewerRead: effects.reduce((n, e) => n + e.fewerRead, 0),
     mainRead: effects.reduce((n, e) => n + e.mainRead, 0),
     summarizerIn: spend.input,
     summarizerOut: spend.output,
+    coreCompactions: core.length,
+    coreIn: core.reduce((n, r) => n + (r.mainUsage ? inputOf(r.mainUsage) : 0), 0),
+    coreOut: core.reduce((n, r) => n + (r.mainUsage?.output_tokens ?? 0), 0),
+    records: records.slice(-50),
   }
 }
 
@@ -699,12 +717,41 @@ const LABELS: Record<Trigger, string> = { idle: 'idle', now: '/ctx-rem now', man
 const short = (model: string | undefined) =>
   (model ?? '?').replace(/^.*\//, '').replace(/^claude-/, '').replace(/-\d{8}$/, '')
 
+/** `/ctx-rem report json`: every stored session's compactions, for your own analysis. */
+export function reportJson(sessions: ReadonlyArray<[string, SessionTotals]>): string {
+  const iso = (ms: number) => new Date(ms).toISOString()
+  return JSON.stringify(
+    {
+      version: 1,
+      sessions: sessions.map(([id, t]) => ({
+        id,
+        updated: iso(t.at),
+        compactions: (t.records ?? []).map(r => ({
+          at: iso(r.at),
+          by: r.by ?? 'context-rem',
+          trigger: r.trigger,
+          ...(r.agentId !== undefined && { subagent: r.agentLabel ?? r.agentId }),
+          model: short(r.mainModel),
+          before: r.before,
+          after: r.after ?? null,
+          requestsSince: r.requestsSince,
+          ...(r.by === 'claude-code'
+            ? { claudeCode: r.mainUsage ? { input: inputOf(r.mainUsage), output: r.mainUsage.output_tokens } : null }
+            : { summarizer: { model: short(r.summarizer.model), calls: r.summarizer.calls, input: r.summarizer.input, output: r.summarizer.output } }),
+        })),
+      })),
+    },
+    null,
+    2,
+  )
+}
+
 /** `/ctx-rem report`: this session's compactions in tokens, and all sessions on this machine. */
 export function reportText(p: {
   now: number
   records: readonly CompactionRecord[]
   spend: Spend
-  lifetime?: { since: number; sessions: number } & Omit<SessionTotals, 'at'>
+  lifetime?: { since: number; sessions: number } & Omit<SessionTotals, 'at' | 'records'>
 }): string {
   const lines = ['report · this session']
   if (p.records.length === 0) lines.push('  No compactions yet.')
@@ -716,7 +763,13 @@ export function reportText(p: {
         ? LABELS[r.trigger]
         : `subagent${r.agentLabel ? ` (${r.agentLabel})` : ''} · ${r.trigger === 'manual' ? '/compact' : 'auto'}`
     lines.push(`  ${where} · ${formatDuration(p.now - r.at)} ago · context ${size} tokens`)
-    if (r.trigger !== 'idle') {
+    if (r.by === 'claude-code') {
+      lines.push(
+        r.mainUsage
+          ? `    by Claude Code (${short(r.mainModel)}): read ${formatTokens(inputOf(r.mainUsage))}, wrote ${formatTokens(r.mainUsage.output_tokens)} (measured)`
+          : `    by Claude Code (${short(r.mainModel)}); it reported no token counts`,
+      )
+    } else if (r.trigger !== 'idle') {
       lines.push(`    summary by ${short(r.summarizer.model)} instead of ${short(r.mainModel)}, which would have read ~${formatTokens(r.before)}`)
     } else if (e.reduction === undefined) {
       lines.push('    measured after your next message')
@@ -737,6 +790,11 @@ export function reportText(p: {
       `  All sessions here since ${new Date(l.since).toISOString().slice(0, 10)}: ${l.sessions} session${l.sessions === 1 ? '' : 's'} · ${l.compactions} compaction${l.compactions === 1 ? '' : 's'}`,
       `    ≈${formatTokens(l.fewerRead)} fewer tokens read · ~${formatTokens(l.mainRead)} tokens your models didn't read to write summaries · summarizer ${formatTokens(l.summarizerIn)} in, ${formatTokens(l.summarizerOut)} out`,
     )
+    if ((l.coreCompactions ?? 0) > 0) {
+      lines.push(
+        `    Claude Code's own compactions, measured: ${l.coreCompactions} · read ${formatTokens(l.coreIn ?? 0)}, wrote ${formatTokens(l.coreOut ?? 0)}`,
+      )
+    }
   }
   return lines.join('\n')
 }

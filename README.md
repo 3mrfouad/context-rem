@@ -21,7 +21,7 @@ These are a handful of sessions, not a benchmark. To measure it on your own work
 
 1. Take a long session, at least a few hundred thousand tokens, and fork it so both compactions start from the same context: `claude --resume <session-id> --fork-session`.
 2. In one copy, run `/compact`; context-rem writes the summary. In the other, run `/ctx-rem replace off`, then `/compact`, then `/ctx-rem replace on`; Claude Code writes it with your session's model.
-3. Compare cost in your API usage or gateway logs: one call or a few to Haiku against one request to your main model reading the whole session. `/ctx-rem report` shows the Haiku side in tokens.
+3. Compare the measured tokens: `/ctx-rem report` shows both compactions, Haiku's calls and Claude Code's own request, as the API reported them. `/ctx-rem report json` exports every compaction for analysis across many sessions; your API usage or gateway logs give the prices.
 4. Compare quality: open each summary with `ctrl+o`, then give both copies the same next task and see whether either has lost something it needs.
 
 ## Install
@@ -78,6 +78,7 @@ Nothing to do: `/compact`, Claude Code's automatic compaction and idle sessions 
 | :- | :- |
 | `/ctx-rem` | Context size, prompt cache state and re-cache cost, settings |
 | `/ctx-rem report` | What this session's compactions cost and saved, and totals for all sessions on this machine |
+| `/ctx-rem report json` | Every stored compaction as JSON, for your own analysis |
 | `/ctx-rem now` | Compact now with the cheap model |
 | `/ctx-rem on` / `off` | Compact automatically once the prompt cache has expired (default on) |
 | `/ctx-rem keep 20k` | Recent turns kept word for word, in tokens (default 20k) |
@@ -110,6 +111,7 @@ The report counts tokens; it doesn't price them, because prices change and a sub
 - **Requests since**, counted one by one, for the main conversation only.
 - **Fewer tokens read** (idle compaction and cold resume only): the difference between before and after, times the requests since. Without that compaction nothing else would have shrunk the session, so each of those requests would have carried the difference. The first one writes the cache, the rest read it.
 - **Summaries your models didn't write** (`/compact`, `/ctx-rem now`, automatic compaction, subagents): Claude Code would have compacted anyway, with the model of that conversation (your session's, or the subagent's) reading the whole context to write the summary. The report shows that context size and which model wrote the summary instead. A subagent's sizes and model come from its own requests.
+- **Claude Code's own compactions** (with `replace off`, as a fallback, or for subagents with `agents off`): the tokens its summary request read and wrote, as the API reported them. That is the measured baseline the other lines compare against.
 - **Summarizer tokens**, in and out, exactly as the API reported them. They're shown apart from your main model's tokens, since a summarizer token costs much less.
 
 Totals for all sessions on this machine are kept in the plugin's own storage.
