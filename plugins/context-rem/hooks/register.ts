@@ -54,6 +54,7 @@ import {
   renderTranscript,
   reportText,
   startFailureText,
+  statePackOf,
   summaryRowText,
   tokensOfChars,
   totalsOf,
@@ -152,7 +153,7 @@ export function register(on: On): void {
     }
 
     const earlier = earlierUserMessages(plan.head)
-    const text = summaryRowText({ summary: made.summary, model: made.model, ...earlier })
+    const text = summaryRowText({ summary: made.summary, model: made.model, state: statePackOf(plan.head), ...earlier })
     const summaryRow: SessionMessage = { role: 'user', text, toolUses: [] }
 
     const record: CompactionRecord = {

@@ -368,6 +368,80 @@ export function chunkEntries(entries: readonly string[], maxChars: number = CHUN
   return chunks
 }
 
+// ------------------------------------------------------------- state pack
+
+/** Tools that change a file, and the input field that names it. */
+const FILE_TOOLS: Record<string, string> = { Edit: 'file_path', MultiEdit: 'file_path', Write: 'file_path', NotebookEdit: 'notebook_path' }
+
+const todoMark = (status: unknown) => (status === 'completed' ? '[x]' : status === 'in_progress' ? '[~]' : '[ ]')
+
+/**
+ * What a summary must not lose and a cheap summarizer might: the files that
+ * were changed, the to-do list as last written, and the last tool error. Read
+ * straight from the tool calls, so it costs nothing and can't be paraphrased.
+ */
+export type StatePack = { files: string[]; todos: string[]; lastError?: string }
+
+export function statePackOf(rows: readonly SessionMessage[]): StatePack {
+  const results = new Map<string, { text: string; isError: boolean }>()
+  for (const row of rows) for (const r of row.toolResults ?? []) results.set(r.tool_use_id, { text: r.text, isError: r.isError })
+
+  const files: string[] = []
+  let todos: string[] = []
+  const tasks = new Map<string, { subject: string; status: string }>()
+  let lastList: 'todos' | 'tasks' | undefined
+  let lastError: string | undefined
+
+  for (const row of rows) {
+    if (row.role !== 'assistant') continue
+    for (const u of row.toolUses) {
+      const input = (u.input ?? {}) as Record<string, unknown>
+      const res = results.get(u.tool_use_id) ?? (u.text !== undefined ? { text: u.text, isError: u.isError === true } : undefined)
+      const field = FILE_TOOLS[u.tool]
+      const path = field === undefined ? undefined : input[field]
+      if (typeof path === 'string' && path !== '' && res?.isError !== true) {
+        const at = files.indexOf(path)
+        if (at !== -1) files.splice(at, 1)
+        files.push(path)
+      }
+      if (u.tool === 'TodoWrite' && Array.isArray(input.todos)) {
+        todos = (input.todos as Array<Record<string, unknown>>).map(t => `${todoMark(t.status)} ${oneLine(str(t.content), 200)}`)
+        lastList = 'todos'
+      }
+      if (u.tool === 'TaskCreate') {
+        const id = /Task #(\S+) created/.exec(res?.text ?? '')?.[1]
+        if (id !== undefined) tasks.set(id, { subject: str(input.subject ?? input.description), status: 'pending' })
+        lastList = 'tasks'
+      }
+      if (u.tool === 'TaskUpdate') {
+        const id = str(input.taskId)
+        const task = tasks.get(id)
+        if (task !== undefined) {
+          if (input.status === 'deleted') tasks.delete(id)
+          else {
+            if (typeof input.status === 'string') task.status = input.status
+            if (typeof input.subject === 'string') task.subject = input.subject
+          }
+        }
+        lastList = 'tasks'
+      }
+      if (res?.isError === true) lastError = `${oneLine(describeCall(u), 200)} → ${oneLine(stripReminders(res.text), 600)}`
+    }
+  }
+  const taskLines = [...tasks.values()].map(t => `${todoMark(t.status)} ${oneLine(t.subject, 200)}`)
+  return { files: files.slice(-40), todos: lastList === 'tasks' ? taskLines : todos, lastError }
+}
+
+function stateBlock(p: StatePack | undefined): string[] {
+  if (p === undefined || (p.files.length === 0 && p.todos.length === 0 && p.lastError === undefined)) return []
+  const lines = ['', '<state>']
+  if (p.files.length > 0) lines.push('Files changed in the summarized portion, oldest first:', ...p.files.map(f => `- ${f}`))
+  if (p.todos.length > 0) lines.push('To-do list as last written:', ...p.todos)
+  if (p.lastError !== undefined) lines.push('Last tool error in the summarized portion (it may have been fixed since):', p.lastError)
+  lines.push('</state>')
+  return lines
+}
+
 // ---------------------------------------------------------------- prompts
 
 export const SUMMARY_SYSTEM = `You compress the older part of a coding-agent session (Claude Code) into a summary that the agent will read in place of those messages. The agent keeps its system prompt, the project's CLAUDE.md and the most recent messages word for word; everything else it knows about the earlier work will come from your summary. Write for that agent.
@@ -494,7 +568,7 @@ export function earlierUserMessages(head: readonly SessionMessage[]): EarlierMes
 }
 
 /** The user message that stands in for the summarized rows. */
-export function summaryRowText(p: { summary: string; model: string } & EarlierMessages): string {
+export function summaryRowText(p: { summary: string; model: string; state?: StatePack } & EarlierMessages): string {
   const lines = [
     `${SUMMARY_PREFIX}. The summary below covers the earlier portion of the conversation; the messages after it are the most recent part of the conversation, unchanged.`,
     '',
@@ -503,6 +577,7 @@ export function summaryRowText(p: { summary: string; model: string } & EarlierMe
     '<summary>',
     p.summary.trim(),
     '</summary>',
+    ...stateBlock(p.state),
   ]
   if (p.messages.length > 0) {
     lines.push(

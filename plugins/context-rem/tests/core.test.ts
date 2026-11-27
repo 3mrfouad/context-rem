@@ -18,6 +18,7 @@ import {
   reasonOf,
   renderTranscript,
   startFailureText,
+  statePackOf,
   effectOf,
   summaryRowText,
   typedText,
@@ -161,6 +162,32 @@ describe('small parts', () => {
     expect(effectOf({ ...base, trigger: 'idle', after: 30_000 })).toEqual({ reduction: 120_000, fewerRead: 1_680_000, mainRead: 0 })
     expect(effectOf({ ...base, trigger: 'manual', after: 30_000 })).toEqual({ reduction: 120_000, fewerRead: 0, mainRead: 150_000 })
     expect(effectOf({ ...base, trigger: 'idle', after: 200_000 }).fewerRead).toBe(0)
+  })
+
+  test('the state pack: changed files, the to-do list as last written, the last error', () => {
+    const rows: SessionMessage[] = [
+      user('fix login'),
+      assistant('', [
+        call('e1', 'Edit', { file_path: 'src/a.ts', old_string: 'x', new_string: 'y' }),
+        call('w1', 'Write', { file_path: 'src/b.ts', content: 'z' }),
+        call('w2', 'Write', { file_path: 'src/c.ts', content: 'z' }),
+        call('t1', 'TaskCreate', { subject: 'fix refresh' }),
+        call('t2', 'TaskCreate', { subject: 'add a test' }),
+      ]),
+      results(['e1', 'ok'], ['w1', 'ok'], ['t1', 'Task #1 created successfully'], ['t2', 'Task #2 created successfully']),
+      { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: 'w2', text: 'permission denied', isError: true }] },
+      assistant('', [call('e2', 'Edit', { file_path: 'src/a.ts', old_string: 'y', new_string: 'w' }), call('u1', 'TaskUpdate', { taskId: '1', status: 'completed' })]),
+      results(['e2', 'ok'], ['u1', 'Updated task #1 status']),
+    ]
+    const pack = statePackOf(rows)
+    expect(pack.files).toEqual(['src/b.ts', 'src/a.ts'])
+    expect(pack.todos).toEqual(['[x] fix refresh', '[ ] add a test'])
+    expect(pack.lastError).toStartWith('Write src/c.ts')
+    expect(pack.lastError).toContain('permission denied')
+    const text = summaryRowText({ summary: 'S'.repeat(100), model: 'm', state: pack, messages: [], omitted: 0, omittedAt: 0 })
+    expect(text).toContain('<state>\nFiles changed in the summarized portion, oldest first:\n- src/b.ts\n- src/a.ts')
+    expect(text).toContain('To-do list as last written:\n[x] fix refresh\n[ ] add a test')
+    expect(summaryRowText({ summary: 'S'.repeat(100), model: 'm', state: statePackOf([user('hi')]), messages: [], omitted: 0, omittedAt: 0 })).not.toContain('<state>')
   })
 
   test('a refused trigger command names the managed setting to add', () => {
