@@ -43,6 +43,8 @@ claude plugin install context-rem --marketplace 3mrfouad/context-rem
 
 This installs `context-rem` and its companion `context-rem-trigger`. Start a new session, or run `/reload-plugins`. Requires Claude Code 2.1.287 or later; tested on 2.1.332. Works with a Claude subscription or an API key, and needs no extra key: summaries are written with your session's own login.
 
+context-rem isn't in Anthropic's plugin directory: the directory accepts plugins that run their own code only from Verified organizations, so it's installed from this repository's marketplace as above.
+
 ## Install with managed settings
 
 On a machine with managed settings (any file under `managed-settings.d`) or a Team or Enterprise sign-in, Claude Code seats its guard, `cc-plugin-sec-default`, ahead of every plugin, and the guard passes compactions only to the organization's plugins. Managed settings can make context-rem one of them. Add a drop-in, for example `20-context-rem.json`, to the managed settings folder: `/etc/claude-code/managed-settings.d/` on Linux, `/Library/Application Support/ClaudeCode/managed-settings.d/` on macOS, `C:\Program Files\ClaudeCode\managed-settings.d\` on Windows.

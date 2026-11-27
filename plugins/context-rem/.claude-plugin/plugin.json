@@ -20,8 +20,5 @@
     "context-rem-trigger"
   ],
   "homepage": "https://github.com/3mrfouad/context-rem",
-  "repository": "https://github.com/3mrfouad/context-rem",
-  "network": {
-    "hosts": []
-  }
+  "repository": "https://github.com/3mrfouad/context-rem"
 }
