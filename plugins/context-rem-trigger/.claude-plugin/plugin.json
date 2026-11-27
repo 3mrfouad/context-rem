@@ -1,7 +1,7 @@
 {
   "name": "context-rem-trigger",
   "displayName": "Context REM trigger",
-  "version": "0.1.1",
+  "version": "0.3.0",
   "description": "Starts context-rem's compactions when you ask, or when a session is idle. Installed with context-rem.",
   "author": {
     "name": "Amr Fouad",
