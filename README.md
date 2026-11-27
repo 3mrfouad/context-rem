@@ -120,6 +120,20 @@ Totals for all sessions on this machine are kept in the plugin's own storage.
 
 On a subscription, Claude Code itself compacts sessions of 200k tokens or more about 54 minutes into a break, while the one-hour cache is still warm. context-rem answers that compaction with the cheap model too. For smaller sessions, its own timer compacts just after the hour.
 
+## Pi
+
+The same summarizer runs in [Pi](https://pi.dev) as an extension; tested with Pi 1.7.0.
+
+```bash
+pi install git:github.com/3mrfouad/context-rem
+```
+
+- `/compact` and Pi's automatic compaction get their summary from `anthropic/claude-haiku-5-5` by default. Pi keeps the recent messages from its own cut point; the messages you typed and the state pack are kept as in Claude Code, and Pi's previous summary is merged in.
+- If no summary model answers, Pi compacts the usual way. A compaction context-rem started itself is cancelled instead.
+- Idle: after a run settles, context-rem waits 5¼ minutes (`/ctx-rem idle 60` with a one-hour cache), then compacts a session of at least 100k tokens. While Pi keeps the prompt cache warm it waits, and when Pi stops warming it, it compacts shortly after.
+- `/ctx-rem` shows the status; `/ctx-rem report`, `on`/`off`, `min 100k`, `idle <minutes>` and `model provider/model` (or a list, tried in order) work as in Claude Code. Settings are kept in `~/.pi/agent/context-rem.json`.
+- Not in the Pi version yet: subagents, summaries prepared ahead, and `report json`.
+
 ## Prior art
 
 | Project | What it does | Who writes the summary |

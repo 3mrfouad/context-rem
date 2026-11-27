@@ -21,3 +21,5 @@ jobs:
         run: |
           claude plugin test plugins/context-rem
           claude plugin test plugins/context-rem-trigger
+      - name: Run the Pi extension's tests (Node's test runner)
+        run: node --test pi/test/*.test.ts

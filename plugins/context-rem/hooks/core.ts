@@ -577,8 +577,22 @@ const unescapeMessage = (s: string) => s.replace(/<\\\/message>/g, '</message>')
 export function carriedMessages(row: SessionMessage | undefined): string[] {
   if (row === undefined || row.role !== 'user') return []
   if (!row.text.startsWith(SUMMARY_PREFIX) || !row.text.includes(PLUGIN_TAG)) return []
-  const block = /<earlier-user-messages>([\s\S]*?)<\/earlier-user-messages>/.exec(row.text)?.[1] ?? ''
+  return messagesFromText(row.text)
+}
+
+/** The messages in a summary's <earlier-user-messages> block, if it has one. */
+export function messagesFromText(text: string): string[] {
+  const block = /<earlier-user-messages>([\s\S]*?)<\/earlier-user-messages>/.exec(text)?.[1] ?? ''
   return [...block.matchAll(/<message>([\s\S]*?)<\/message>/g)].map(m => unescapeMessage(m[1] ?? ''))
+}
+
+/** A summary without the blocks context-rem adds itself, to merge with a newer one. */
+export function stripSummaryBlocks(text: string): string {
+  return text
+    .replace(/<earlier-user-messages>[\s\S]*?<\/earlier-user-messages>/g, '')
+    .replace(/<state>[\s\S]*?<\/state>/g, '')
+    .replace(/<\/?summary>/g, '')
+    .trim()
 }
 
 export type EarlierMessages = {
@@ -590,10 +604,14 @@ export type EarlierMessages = {
   omittedAt: number
 }
 
-/** Every message the person typed in the summarized rows, within a budget. */
-export function earlierUserMessages(head: readonly SessionMessage[]): EarlierMessages {
+/**
+ * Every message the person typed in the summarized rows, within a budget.
+ * `carried` stands in for a previous summary's messages when the harness keeps
+ * that summary outside the rows (Pi does).
+ */
+export function earlierUserMessages(head: readonly SessionMessage[], carried?: readonly string[]): EarlierMessages {
   const all = [
-    ...carriedMessages(head[0]),
+    ...(carried ?? carriedMessages(head[0])),
     ...head.filter(isTextUserRow).flatMap(row => {
       const t = typedText(row.text)
       return t === undefined ? [] : [t]
@@ -619,16 +637,18 @@ export function earlierUserMessages(head: readonly SessionMessage[]): EarlierMes
 
 /** The user message that stands in for the summarized rows. */
 export function summaryRowText(p: { summary: string; model: string; state?: StatePack } & EarlierMessages): string {
-  const lines = [
+  return [
     `${SUMMARY_PREFIX}. The summary below covers the earlier portion of the conversation; the messages after it are the most recent part of the conversation, unchanged.`,
     '',
     `The summary was written by ${p.model} (${PLUGIN_TAG}). File contents and long tool output from the earlier portion are not in it, so files need to be read again before they are edited.`,
     '',
-    '<summary>',
-    p.summary.trim(),
-    '</summary>',
-    ...stateBlock(p.state),
-  ]
+    summaryBody(p),
+  ].join('\n')
+}
+
+/** The summary, the state pack and the person's messages: what a harness stores as the compaction. */
+export function summaryBody(p: { summary: string; state?: StatePack } & EarlierMessages): string {
+  const lines = ['<summary>', p.summary.trim(), '</summary>', ...stateBlock(p.state)]
   if (p.messages.length > 0) {
     lines.push(
       '',
