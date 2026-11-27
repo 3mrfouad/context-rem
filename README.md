@@ -2,12 +2,16 @@
 
 [![Tests](https://github.com/3mrfouad/context-rem/actions/workflows/test.yml/badge.svg)](https://github.com/3mrfouad/context-rem/actions/workflows/test.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![npm](https://img.shields.io/npm/v/context-rem)](https://www.npmjs.com/package/context-rem)
 
 <p align="center">
-  <img src="assets/icon.png" width="100" alt="Alt text">
+  <img src="https://raw.githubusercontent.com/3mrfouad/context-rem/main/assets/icon.png" width="100" alt="context-rem">
 </p>
 
 A Claude Code plugin that writes compaction summaries with a smaller model (Haiku by default) instead of your main model. The recent turns and every message you typed are kept as they were. When a session has been idle long enough for its prompt cache to expire, it compacts on its own, so your next message re-caches a smaller context instead of the whole session. The name comes from REM sleep, when the brain sorts the day's memories.
+
+- Claude Code: install from this repository's marketplace, as below
+- Pi: [pi.dev/packages/context-rem](https://pi.dev/packages/context-rem) · [npm](https://www.npmjs.com/package/context-rem)
 
 ## Why
 
@@ -126,7 +130,7 @@ On a subscription, Claude Code itself compacts sessions of 200k tokens or more a
 
 ## Pi
 
-The same summarizer runs in [Pi](https://pi.dev) as an extension; tested with Pi 1.7.0.
+The same summarizer runs in [Pi](https://pi.dev) as an extension; tested with Pi 1.7.0. It's listed in Pi's package gallery at [pi.dev/packages/context-rem](https://pi.dev/packages/context-rem) and published to npm as [context-rem](https://www.npmjs.com/package/context-rem).
 
 ```bash
 pi install npm:context-rem
