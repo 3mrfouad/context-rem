@@ -1,4 +1,7 @@
 {
   "description": "context-rem: answers compactions with a cheap-model summary, compacts idle sessions after the prompt cache expires, and adds /ctx-rem",
-  "modules": ["./register.ts"]
+  "modules": [
+    "./register.ts"
+  ],
+  "hooks": {}
 }
