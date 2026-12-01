@@ -8,6 +8,8 @@
   <img src="https://raw.githubusercontent.com/3mrfouad/context-rem/main/assets/icon.png" width="100" alt="context-rem">
 </p>
 
+<h3 align="center">Get better context summaries at compaction time for <b>90%+ less.</b></h3>
+
 A Claude Code plugin that writes compaction summaries with a smaller model (Haiku by default) instead of your main model. The recent turns and every message you typed are kept as they were. When a session has been idle long enough for its prompt cache to expire, it compacts on its own, so your next message re-caches a smaller context instead of the whole session. The name comes from REM sleep, when the brain sorts the day's memories.
 
 - Claude Code: install from this repository's marketplace, as below
