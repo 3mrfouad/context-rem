@@ -267,6 +267,17 @@ describe('idle', () => {
     expect(w.triggers).toEqual(['context-rem:idle'])
   })
 
+  test('assumes a 1h cache when Claude Code reports none', async ($, on) => {
+    const w = world(on)
+    w.setUsage({ ...usage({ tokens: 150_000 }), promptCache: undefined })
+    await $.session.start(SESSION)
+    await turnDone($)
+    await w.clock.advance(3_600_000 + 14_000)
+    expect(w.triggers).toEqual([])
+    await w.clock.advance(2_000)
+    expect(w.triggers).toEqual(['context-rem:idle'])
+  })
+
   test('waits for the new expiry when the cache was used again', async ($, on) => {
     const w = world(on)
     w.setUsage(usage({ tokens: 150_000, expiresAt: 300_000 }))
