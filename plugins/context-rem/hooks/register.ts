@@ -71,6 +71,7 @@ const REPORTS_KEY = 'reports'
 const MAX_REPORTS = 200
 /** Fire this long after the cache's expiry, so it has surely lapsed. */
 const IDLE_GRACE_MS = 15_000
+const UNKNOWN_CACHE_TTL_MS = 3_600_000
 const CALL_TIMEOUT_MS = 240_000
 const PART_MAX_TOKENS = 6_000
 const FINAL_MAX_TOKENS = 8_000
@@ -554,9 +555,11 @@ async function armIdle($: EngineInterface): Promise<void> {
   idleTimer = undefined
   if (!canStart || !settings.idle || !activeSinceCompaction) return
   const { promptCache } = await $.session.usage()
-  if (promptCache?.expiresAt === undefined) return
   const now = await $.clock.now()
-  const delay = Math.max(0, promptCache.expiresAt - now) + IDLE_GRACE_MS
+  // Claude Code doesn't always report the cache, even when warm: assume the
+  // longest TTL so a warm cache is never compacted early.
+  const expiresAt = promptCache?.expiresAt ?? now + UNKNOWN_CACHE_TTL_MS
+  const delay = Math.max(0, expiresAt - now) + IDLE_GRACE_MS
   idleTimer = $.clock.after(delay, () => {
     void onIdle($)
   })
