@@ -1,6 +1,6 @@
 {
   "name": "context-rem",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Compaction summaries from a smaller model, for Claude Code and Pi.",
   "keywords": [
     "pi-package"

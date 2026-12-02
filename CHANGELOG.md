@@ -1,5 +1,9 @@
 # Changelog
 
+## [0.3.1]
+
+- Idle compaction runs when Claude Code doesn't report the prompt cache, assuming a 1h TTL.
+
 ## [0.3.0]
 
 - Every summary keeps the files changed, the to-do list as last written and the last tool error, read from the tool calls.

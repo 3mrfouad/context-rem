@@ -1,7 +1,7 @@
 {
   "name": "context-rem",
   "displayName": "Context REM",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Writes compaction summaries with a smaller model and keeps the messages you typed as you wrote them. Can also compact a session after its prompt cache has expired.",
   "author": {
     "name": "Amr Fouad",
